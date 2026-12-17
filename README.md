@@ -67,6 +67,55 @@ python fetch_nodes.py --days 10 --max-articles 3 --outdir output
 | `--max-articles` | 2 | 最新 N 篇每日节点帖 |
 | `--outdir` | output | 输出目录 |
 
+## 电脑端代理管家（本地测速 + 最优线路 + 智能模式）
+
+在节点抓取的基础上新增了一整套本机代理工具，**默认只开本机代理端口，不改系统代理**，避免全局代理把网络弄坏。
+
+| 文件 | 作用 |
+|---|---|
+| `proxy_gui.py` / `启动代理管家.bat` | 桌面图形界面（tkinter，无需额外依赖） |
+| `proxy_common.py` | 公共层：mihomo 核心管理、配置生成、系统代理备份/恢复、mihomo API |
+| `proxy_test.py` | 批量测 Google 延迟 + 下载测速，选出最优线路写入 `runtime/best.json` |
+| `proxy_on.py` | 启动代理（默认只开 `127.0.0.1:7890`；`--system` 才开全局；`--off` 关全局） |
+| `proxy_off.py` | 关系统代理 + 停核心 |
+| `smart_tools.py` | 智能模式：应用启动器（只让该应用走代理）、代理下载器（断点续传+自动重试） |
+| `uri_to_clash.py` | 把 `nodes.txt` 的 URI 转成 Clash 节点，补齐 clash.yaml 缺的 hysteria2/reality/xhttp/wireguard 等 |
+| `core/mihomo.exe` | 代理核心（首次自动从镜像下载） |
+
+### 界面按钮
+
+- **▶ 启动代理**：启动核心并走最优线路，**只开本机端口 7890，不动系统代理**（浏览器/下载工具手动填 `127.0.0.1:7890` 即可）。
+- **🌐 全局代理 开/关**：把 Windows 系统代理切到 `127.0.0.1:7890`。**开启前自动备份原设置**到 `runtime/system_proxy_backup.json`，关闭时原样还原（ProxyServer / ProxyOverride 恢复原值，ProxyEnable 置 0）。建议只在需要时短开。
+- **⚡ 测速选最优**：后台并发测全部节点对 Google 204 的延迟，再对前几名做下载实测，按“速度优先、延迟次之”选出最优线路，写入 `runtime/best.json` 并把 mihomo 的 BEST/PROXY 组切过去。
+- **■ 关闭代理**：关系统代理并停止核心。
+
+### 智能模式
+
+只让**智能模式里的应用/下载**走代理，系统其它流量保持直连：
+
+- **外网应用（类似手机桌面）**：Edge / Chrome 卡片，点一下用独立配置目录 + `--proxy-server` 启动（不改系统代理）。可点「＋ 添加应用」选任意 exe。
+- **地址栏**：输入网址，点「用浏览器打开」。
+- **外网下载**：粘贴链接，经代理下载到 `下载/freevpn_downloads`，支持断点续传、自动重试（免费线路常中途断流）。
+- **手动选线路**：搜索并切换节点，或点「＋ 添加自定义线路」粘贴自己的 vmess/vless/trojan/ss 链接或订阅地址（支持 base64 订阅），加入后以「自定义·」开头并排在最前。
+
+### 命令行用法
+
+```bash
+python proxy_test.py                  # 全量测速 + 下载测速, 选出最优线路
+python proxy_test.py --no-speed       # 只测延迟
+python proxy_test.py --limit 300      # 只测前 300 个
+python proxy_on.py                    # 只开本机代理端口 (推荐)
+python proxy_on.py --system           # 同时开全局系统代理
+python proxy_on.py --off              # 只关全局系统代理
+python proxy_off.py                   # 关系统代理 + 停核心
+python smart_tools.py --list          # 列出可用应用
+python smart_tools.py --launch edge --url https://www.google.com
+python smart_tools.py --download https://example.com/a.zip
+python uri_to_clash.py --in output/nodes.txt --out runtime/uri_proxies.json
+```
+
+> 说明：当前免费节点对 Google 的可用率不高（实测约 1%~10%，随线路和时段波动），所以测速选优很有必要；`runtime/best.json` 会记录当前最优线路，`proxy_on.py` 启动时优先使用它。
+
 ## 免责声明
 
 所有节点均来自公开互联网分享，仅供学习测试与临时使用，请勿用于非法用途；免费节点不稳定且存在隐私风险，重要流量请使用付费服务。

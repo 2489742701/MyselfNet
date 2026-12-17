@@ -10,5 +10,10 @@ probe_net.py
 probe_net2.py
 probe_net3.py
 deploy_key/
-# 本地临时下载物
+
+# 本地临时下载的 zip
 *.zip
+
+# 运行时目录（核心、配置、测速结果、下载）
+runtime/
+core/

@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+智能模式工具箱: 应用启动器 + 代理下载
+=====================================
+- 应用启动器: 双击启动 Edge/Chrome 或用户自己添加的程序, 只让该程序走本地代理
+  (不修改系统代理)。浏览器用独立 --user-data-dir, 否则已打开的 Edge 会吞掉参数。
+- 下载器: 经本地代理下载文件, 支持断点续传、进度回调、速度统计。
+
+被 proxy_gui.py 调用, 也可以命令行使用:
+  python smart_tools.py --list
+  python smart_tools.py --launch edge --url https://www.google.com
+  python smart_tools.py --download https://example.com/a.zip
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import requests
+
+from proxy_common import MIXED_PORT, RUNTIME, log
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+APPS_FILE = RUNTIME / "apps.json"
+DOWNLOAD_DIR = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Downloads" / "freevpn_downloads"
+
+
+def _proxy_url(port: int = MIXED_PORT) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
+def proxy_env(port: int = MIXED_PORT) -> dict:
+    """给子进程用的代理环境变量 (只影响该子进程及其子进程)。"""
+    p = _proxy_url(port)
+    env = os.environ.copy()
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        env[k] = p
+    env["NO_PROXY"] = "localhost,127.0.0.1,::1"
+    env["no_proxy"] = env["NO_PROXY"]
+    return env
+
+
+# ---------------------------------------------------------------- 应用列表
+def _find_exe(*candidates: str) -> str | None:
+    for c in candidates:
+        if c and Path(c).exists():
+            return c
+    return None
+
+
+def default_apps() -> list[dict]:
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    local = os.environ.get("LOCALAPPDATA", "")
+    edge = _find_exe(
+        pf86 + r"\Microsoft\Edge\Application\msedge.exe",
+        pf + r"\Microsoft\Edge\Application\msedge.exe",
+    )
+    chrome = _find_exe(
+        pf + r"\Google\Chrome\Application\chrome.exe",
+        pf86 + r"\Google\Chrome\Application\chrome.exe",
+        local + r"\Google\Chrome\Application\chrome.exe",
+    )
+    apps = [
+        {"name": "Edge (独立配置)", "exe": edge or "", "args": [], "browser": True,
+         "home": "https://www.google.com"},
+        {"name": "Chrome (独立配置)", "exe": chrome or "", "args": [], "browser": True,
+         "home": "https://www.google.com"},
+    ]
+    return [a for a in apps if a["exe"]]
+
+
+def load_apps() -> list[dict]:
+    """读取用户应用列表 (含默认浏览器); 不存在时写入默认列表。"""
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    if APPS_FILE.exists():
+        try:
+            apps = json.loads(APPS_FILE.read_text(encoding="utf-8"))
+            if isinstance(apps, list):
+                # 补充可能缺失的默认浏览器
+                have = {(a.get("name"), a.get("exe")) for a in apps if isinstance(a, dict)}
+                for d in default_apps():
+                    if (d["name"], d["exe"]) not in have:
+                        apps.append(d)
+                return [a for a in apps if isinstance(a, dict) and a.get("exe")]
+        except Exception:
+            pass
+    apps = default_apps()
+    save_apps(apps)
+    return apps
+
+
+def save_apps(apps: list[dict]) -> None:
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    APPS_FILE.write_text(json.dumps(apps, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def add_app(name: str, exe: str, args: list[str] | None = None, browser: bool = False) -> dict:
+    apps = load_apps()
+    app = {"name": name.strip() or Path(exe).stem, "exe": str(Path(exe)), "args": args or [],
+           "browser": browser, "home": "https://www.google.com" if browser else ""}
+    apps = [a for a in apps if a.get("exe", "").lower() != app["exe"].lower()]
+    apps.append(app)
+    save_apps(apps)
+    return app
+
+
+def remove_app(exe: str) -> None:
+    apps = [a for a in load_apps() if a.get("exe", "").lower() != exe.lower()]
+    save_apps(apps)
+
+
+def launch_app(app: dict, port: int = MIXED_PORT, url: str | None = None) -> subprocess.Popen:
+    """启动应用并让它走本地代理。浏览器加独立配置目录, 确保代理参数生效。"""
+    exe = app.get("exe", "")
+    if not exe or not Path(exe).exists():
+        raise FileNotFoundError(f"找不到程序: {exe}")
+    args = list(app.get("args") or [])
+    if app.get("browser"):
+        profile = RUNTIME / ("browser_profile_" + Path(exe).stem)
+        profile.mkdir(parents=True, exist_ok=True)
+        args += [f"--proxy-server={_proxy_url(port)}", f"--user-data-dir={profile}",
+                 "--no-first-run", "--no-default-browser-check"]
+        target = url or app.get("home") or "https://www.google.com"
+        args.append(target)
+    elif url:
+        args.append(url)
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if not app.get("browser") else 0
+    return subprocess.Popen([exe] + args, env=proxy_env(port), creationflags=creationflags)
+
+
+# ---------------------------------------------------------------- 下载
+def download_file(url: str, dest_dir: Path | None = None, port: int = MIXED_PORT,
+                  progress=None, use_proxy: bool = True, timeout: float = 20,
+                  filename: str | None = None, cancel=None, retries: int = 20) -> Path:
+    """经本地代理下载, 支持断点续传与自动重试 (免费线路常中途断流)。
+
+    progress(done_bytes, total_bytes_or_0, speed_bps) 回调; cancel 是 threading.Event。
+    失败/超时会自动从 .part 文件续传, 最多 retries 次。
+    """
+    dest_dir = Path(dest_dir or DOWNLOAD_DIR)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    proxies = {"http": _proxy_url(port), "https": _proxy_url(port)} if use_proxy else None
+
+    name = filename or url.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "download.bin"
+    # 处理 Content-Disposition 的文件名由调用方决定; 这里做基本安全过滤
+    name = "".join(ch for ch in name if ch not in '<>:"/\\|?*').strip() or "download.bin"
+    final = dest_dir / name
+    part = dest_dir / (name + ".part")
+
+    total = 0
+    last_error = ""
+    for attempt in range(1, retries + 1):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("已取消")
+        existing = part.stat().st_size if part.exists() else 0
+        # 禁用压缩: 断点续传的字节偏移必须对应原始文件, 否则 gzip 解码后 Range 会错位
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                   "Accept-Encoding": "identity"}
+        if existing:
+            headers["Range"] = f"bytes={existing}-"
+        try:
+            r = requests.get(url, headers=headers, stream=True, timeout=timeout, proxies=proxies)
+            if r.status_code == 416:  # 已下载完
+                r.close()
+                part.replace(final)
+                return final
+            if r.status_code not in (200, 206):
+                r.close()
+                raise RuntimeError(f"HTTP {r.status_code}")
+            mode = "ab" if r.status_code == 206 and existing else "wb"
+            if mode == "wb":
+                existing = 0
+            cl = r.headers.get("content-length")
+            if cl and cl.isdigit():
+                total = int(cl) + existing
+            elif r.status_code == 200:
+                total = 0
+            t0 = time.time()
+            done = existing
+            last_report = 0.0
+            try:
+                with open(part, mode) as f:
+                    for chunk in r.iter_content(65536):
+                        if cancel is not None and cancel.is_set():
+                            raise InterruptedError("已取消")
+                        if not chunk:
+                            continue
+                        f.write(chunk)
+                        done += len(chunk)
+                        now = time.time()
+                        if progress and (now - last_report >= 0.2 or (total and done >= total)):
+                            last_report = now
+                            speed = (done - existing) / max(now - t0, 0.001)
+                            progress(done, total, speed)
+            finally:
+                r.close()
+            part.replace(final)
+            if progress:
+                progress(done, total or done, (done - existing) / max(time.time() - t0, 0.001))
+            return final
+        except InterruptedError:
+            raise
+        except Exception as e:
+            last_error = f"{type(e).__name__}: {str(e)[:80]}"
+            if attempt >= retries:
+                break
+            # 稍等后从 .part 续传
+            for _ in range(20):
+                if cancel is not None and cancel.is_set():
+                    raise InterruptedError("已取消")
+                time.sleep(0.1)
+            if progress:
+                try:
+                    progress(part.stat().st_size if part.exists() else 0, total, 0)
+                except Exception:
+                    pass
+    raise RuntimeError(f"下载失败 (已重试 {retries} 次): {last_error}")
+
+
+# ---------------------------------------------------------------- CLI
+def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="智能模式工具箱")
+    ap.add_argument("--list", action="store_true", help="列出应用")
+    ap.add_argument("--launch", help="按名称启动应用 (如 edge)")
+    ap.add_argument("--url", help="启动时打开的网址")
+    ap.add_argument("--download", help="经代理下载 URL")
+    ap.add_argument("--out", help="下载目录")
+    ap.add_argument("--port", type=int, default=MIXED_PORT)
+    args = ap.parse_args()
+    if args.list:
+        for a in load_apps():
+            print(f"- {a['name']}: {a['exe']}")
+        return 0
+    if args.launch:
+        apps = load_apps()
+        key = args.launch.lower()
+        app = next((a for a in apps if key in a["name"].lower() or key in a["exe"].lower()), None)
+        if not app:
+            log(f"未找到应用: {args.launch}")
+            return 1
+        launch_app(app, args.port, args.url)
+        log(f"已启动: {app['name']} (代理 127.0.0.1:{args.port})")
+        return 0
+    if args.download:
+        last = [0]
+
+        def show(done, total, speed):
+            if time.time() - last[0] > 1:
+                last[0] = time.time()
+                pct = f"{done / total * 100:.1f}%" if total else ""
+                log(f"  {done / 1048576:.1f} MB {pct}  {speed / 1048576:.2f} MB/s")
+        p = download_file(args.download, Path(args.out) if args.out else None, args.port, progress=show)
+        log(f"下载完成: {p}")
+        return 0
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,571 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+免费节点代理管家 (桌面 GUI)
+==========================
+按钮:
+  · 启动代理       —— 只开本机代理端口 127.0.0.1:7890, 不动系统代理 (默认, 最安全)
+  · 全局代理 开/关 —— 修改 Windows 系统代理 (开启前自动备份原设置, 可一键恢复)
+  · 测速选最优     —— 后台测试全部节点, 选出 Google 最快且能下载的线路
+  · 关闭代理       —— 关系统代理 + 停核心
+
+智能模式 (独立页面):
+  · 外网应用/浏览器: 点卡片启动 Edge/Chrome 或自己添加的应用, 只有它走代理
+  · 外网下载: 粘贴链接, 经代理下载到 Downloads/freevpn_downloads
+  · 手动选线: 搜索节点并切换 (自己指定走哪条线路)
+
+用法: python proxy_gui.py
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from proxy_common import (
+    MIXED_PORT, ROOT, RUNTIME, RESULT_FILE, BEST_FILE, core_running, get_system_proxy,
+    load_proxies, load_state, log, set_group, set_system_proxy, start_core, stop_core,
+    check_google_via_proxy, apply_config, write_config, api_get, add_custom_routes,
+)
+import smart_tools
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+# ---------------------------------------------------------------- 主题
+BG = "#12141a"
+PANEL = "#1b1e26"
+PANEL2 = "#232733"
+FG = "#e8eaf0"
+MUTED = "#8b93a7"
+ACCENT = "#4f8cff"
+GREEN = "#2ecc71"
+RED = "#ff5c5c"
+ORANGE = "#f5a623"
+FONT = ("Microsoft YaHei UI", 10)
+FONT_B = ("Microsoft YaHei UI", 10, "bold")
+FONT_T = ("Microsoft YaHei UI", 13, "bold")
+FONT_S = ("Microsoft YaHei UI", 9)
+FONT_BIG = ("Microsoft YaHei UI", 24, "bold")
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("免费节点代理管家")
+        self.geometry("980x700")
+        self.minsize(900, 620)
+        self.configure(bg=BG)
+        self._q: queue.Queue = queue.Queue()
+        self._busy = False
+        self._procs: list[subprocess.Popen] = []
+        self._selected_node = ""
+        self._build()
+        self.after(120, self._poll_queue)
+        self.after(200, self.refresh_status)
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    # ------------------------------------------------------------ 构建界面
+    def _build(self):
+        # 顶部标题栏
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=18, pady=(14, 4))
+        tk.Label(top, text="免费节点代理管家", font=FONT_T, bg=BG, fg=FG).pack(side="left")
+        self.lbl_core = tk.Label(top, text="● 核心未启动", font=FONT_S, bg=BG, fg=MUTED)
+        self.lbl_core.pack(side="right")
+
+        # 状态卡
+        card = tk.Frame(self, bg=PANEL, highlightthickness=0)
+        card.pack(fill="x", padx=18, pady=8)
+        inner = tk.Frame(card, bg=PANEL)
+        inner.pack(fill="x", padx=16, pady=12)
+
+        self.lbl_route = tk.Label(inner, text="当前线路: —", font=FONT_B, bg=PANEL, fg=FG,
+                                  anchor="w", justify="left")
+        self.lbl_route.grid(row=0, column=0, sticky="w")
+        self.lbl_stats = tk.Label(inner, text="", font=FONT_S, bg=PANEL, fg=MUTED, anchor="w")
+        self.lbl_stats.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.lbl_google = tk.Label(inner, text="", font=FONT_S, bg=PANEL, fg=MUTED, anchor="e")
+        self.lbl_google.grid(row=0, column=1, rowspan=2, sticky="e")
+        inner.grid_columnconfigure(0, weight=1)
+
+        # 主按钮行
+        btns = tk.Frame(self, bg=BG)
+        btns.pack(fill="x", padx=18, pady=(2, 8))
+        self.btn_start = self._btn(btns, "▶ 启动代理", self.on_start, ACCENT)
+        self.btn_start.pack(side="left")
+        self.btn_global = self._btn(btns, "🌐 全局代理: 关", self.on_toggle_global, PANEL2)
+        self.btn_global.pack(side="left", padx=8)
+        self.btn_test = self._btn(btns, "⚡ 测速选最优", self.on_test, PANEL2)
+        self.btn_test.pack(side="left")
+        self.btn_off = self._btn(btns, "■ 关闭代理", self.on_off, PANEL2)
+        self.btn_off.pack(side="left", padx=8)
+
+        # 标签页
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(18, 8),
+                        font=FONT, borderwidth=0, focuscolor=PANEL)
+        style.map("TNotebook.Tab",
+                  background=[("selected", PANEL2), ("active", PANEL2)],
+                  foreground=[("selected", FG), ("active", FG)],
+                  lightcolor=[("selected", PANEL2)], darkcolor=[("selected", PANEL2)])
+        style.configure("Horizontal.TProgressbar", troughcolor=PANEL2, background=ACCENT,
+                        bordercolor=PANEL2, lightcolor=ACCENT, darkcolor=ACCENT,
+                        thickness=8)
+        self.nb = ttk.Notebook(self)
+        self.nb.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        self.tab_smart = tk.Frame(self.nb, bg=PANEL)
+        self.tab_route = tk.Frame(self.nb, bg=PANEL)
+        self.tab_log = tk.Frame(self.nb, bg=PANEL)
+        self.nb.add(self.tab_smart, text="  智能模式  ")
+        self.nb.add(self.tab_route, text="  手动选线路  ")
+        self.nb.add(self.tab_log, text="  运行日志  ")
+        self._build_smart()
+        self._build_route()
+        self._build_log()
+
+    def _btn(self, parent, text, cmd, color, fg=FG):
+        b = tk.Button(parent, text=text, command=cmd, bg=color, fg=fg, font=FONT_B,
+                      relief="flat", bd=0, padx=16, pady=8, cursor="hand2",
+                      activebackground=color, activeforeground=fg)
+        return b
+
+    # ------------------------------------------------------------ 智能模式
+    def _build_smart(self):
+        f = self.tab_smart
+        tk.Label(f, text="智能模式 · 只有这里的应用和下载走代理，系统其它流量直连",
+                 font=FONT_S, bg=PANEL, fg=MUTED).pack(anchor="w", padx=16, pady=(12, 2))
+
+        # 地址栏
+        bar = tk.Frame(f, bg=PANEL)
+        bar.pack(fill="x", padx=16, pady=(6, 10))
+        tk.Label(bar, text="🌐", font=("Segoe UI Emoji", 13), bg=PANEL, fg=FG).pack(side="left")
+        self.ent_url = tk.Entry(bar, font=FONT, bg=PANEL2, fg=FG, insertbackground=FG,
+                                relief="flat", bd=0)
+        self.ent_url.insert(0, "https://www.google.com")
+        self.ent_url.pack(side="left", fill="x", expand=True, padx=(8, 8), ipady=6)
+        self.ent_url.bind("<Return>", lambda e: self.on_open_url())
+        self._btn(bar, "用浏览器打开", self.on_open_url, ACCENT).pack(side="left")
+
+        # 应用卡片区 (像手机桌面)
+        tk.Label(f, text="外网应用（点一下，只让这个应用走代理）", font=FONT_B, bg=PANEL,
+                 fg=FG).pack(anchor="w", padx=16, pady=(4, 6))
+        self.app_grid = tk.Frame(f, bg=PANEL)
+        self.app_grid.pack(fill="x", padx=16)
+        self._render_apps()
+
+        # 下载区
+        tk.Label(f, text="外网下载（经代理下载到 下载/freevpn_downloads）", font=FONT_B,
+                 bg=PANEL, fg=FG).pack(anchor="w", padx=16, pady=(14, 4))
+        dbar = tk.Frame(f, bg=PANEL)
+        dbar.pack(fill="x", padx=16)
+        self.ent_dl = tk.Entry(dbar, font=FONT, bg=PANEL2, fg=FG, insertbackground=FG,
+                               relief="flat", bd=0)
+        self.ent_dl.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=6)
+        self._btn(dbar, "⬇ 下载", self.on_download, ACCENT).pack(side="left")
+        self.dl_bar = ttk.Progressbar(f, mode="determinate", maximum=100)
+        self.dl_bar.pack(fill="x", padx=16, pady=(8, 2))
+        self.lbl_dl = tk.Label(f, text="", font=FONT_S, bg=PANEL, fg=MUTED)
+        self.lbl_dl.pack(anchor="w", padx=16)
+
+    def _render_apps(self):
+        for w in self.app_grid.winfo_children():
+            w.destroy()
+        apps = smart_tools.load_apps()
+        for i, app in enumerate(apps):
+            card = tk.Frame(self.app_grid, bg=PANEL2, width=150, height=96)
+            card.grid(row=i // 4, column=i % 4, padx=(0, 10), pady=(0, 10), sticky="w")
+            card.grid_propagate(False)
+            card.pack_propagate(False)
+            icon = tk.Label(card, text="🌍" if app.get("browser") else "🧩",
+                            font=("Segoe UI Emoji", 22), bg=PANEL2, fg=FG)
+            icon.pack(pady=(10, 0))
+            name = app.get("name", "?")
+            short = name if len(name) <= 12 else name[:11] + "…"
+            tk.Label(card, text=short, font=FONT_S, bg=PANEL2, fg=FG).pack(pady=(2, 0))
+            for w in (card, icon):
+                w.bind("<Button-1>", lambda e, a=app: self.on_launch_app(a))
+                w.configure(cursor="hand2")
+        # 添加应用按钮
+        add = tk.Frame(self.app_grid, bg=PANEL, highlightbackground=MUTED, highlightthickness=1,
+                       width=150, height=96)
+        add.grid(row=len(apps) // 4, column=len(apps) % 4, padx=(0, 10), pady=(0, 10), sticky="w")
+        add.grid_propagate(False)
+        lab = tk.Label(add, text="＋\n添加应用", font=FONT_S, bg=PANEL, fg=MUTED)
+        lab.pack(expand=True)
+        for w in (add, lab):
+            w.bind("<Button-1>", lambda e: self.on_add_app())
+            w.configure(cursor="hand2")
+
+    # ------------------------------------------------------------ 手动选线路
+    def _build_route(self):
+        f = self.tab_route
+        top = tk.Frame(f, bg=PANEL)
+        top.pack(fill="x", padx=16, pady=(12, 6))
+        tk.Label(top, text="搜索节点:", font=FONT, bg=PANEL, fg=FG).pack(side="left")
+        self.ent_search = tk.Entry(top, font=FONT, bg=PANEL2, fg=FG, insertbackground=FG,
+                                   relief="flat", bd=0, width=28)
+        self.ent_search.pack(side="left", padx=8, ipady=5)
+        self.ent_search.bind("<KeyRelease>", lambda e: self._fill_nodes())
+        self.var_all = tk.BooleanVar(value=False)
+        tk.Checkbutton(top, text="显示全部(含未测通)", variable=self.var_all, command=self._fill_nodes,
+                       bg=PANEL, fg=FG, selectcolor=PANEL2, activebackground=PANEL,
+                       activeforeground=FG, font=FONT_S).pack(side="left", padx=8)
+        tk.Label(top, text="当前:", font=FONT, bg=PANEL, fg=FG).pack(side="left", padx=(12, 4))
+        self.lbl_sel = tk.Label(top, text="—", font=FONT_B, bg=PANEL, fg=ACCENT)
+        self.lbl_sel.pack(side="left")
+
+        body = tk.Frame(f, bg=PANEL)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        sb = tk.Scrollbar(body)
+        sb.pack(side="right", fill="y")
+        self.lst_nodes = tk.Listbox(body, font=FONT_S, bg=PANEL2, fg=FG, selectbackground=ACCENT,
+                                    relief="flat", bd=0, highlightthickness=0, activestyle="none",
+                                    yscrollcommand=sb.set)
+        self.lst_nodes.pack(side="left", fill="both", expand=True)
+        sb.config(command=self.lst_nodes.yview)
+        self.lst_nodes.bind("<Double-Button-1>", lambda e: self.on_use_node())
+        self.lst_nodes.bind("<Return>", lambda e: self.on_use_node())
+        btns = tk.Frame(f, bg=PANEL)
+        btns.pack(fill="x", padx=16, pady=(0, 12))
+        self._btn(btns, "使用选中节点", self.on_use_node, ACCENT).pack(side="left")
+        self._btn(btns, "＋ 添加自定义线路", self.on_add_route, PANEL2).pack(side="left", padx=8)
+        tk.Label(btns, text="双击节点也可切换；自定义线路排最前", font=FONT_S,
+                 bg=PANEL, fg=MUTED).pack(side="left", padx=6)
+
+    def on_add_route(self):
+        """粘贴自建线路 URI 或订阅链接, 加入后自动刷新列表。"""
+        win = tk.Toplevel(self)
+        win.title("添加自定义线路")
+        win.configure(bg=PANEL)
+        win.geometry("640x360")
+        tk.Label(win, text="粘贴 vmess:// / vless:// / trojan:// / ss:// 等链接，\n或订阅地址（每行一个），支持 base64 订阅：",
+                 font=FONT_S, bg=PANEL, fg=MUTED, justify="left").pack(anchor="w", padx=14, pady=(12, 6))
+        txt = tk.Text(win, height=12, font=("Consolas", 9), bg=PANEL2, fg=FG, insertbackground=FG,
+                      relief="flat", bd=0)
+        txt.pack(fill="both", expand=True, padx=14)
+        bar = tk.Frame(win, bg=PANEL)
+        bar.pack(fill="x", padx=14, pady=10)
+        lbl = tk.Label(bar, text="", font=FONT_S, bg=PANEL, fg=MUTED)
+        lbl.pack(side="left")
+
+        def do_add():
+            text = txt.get("1.0", "end").strip()
+            if not text:
+                return
+            lbl.config(text="解析中…", fg=MUTED)
+
+            def work():
+                try:
+                    added, failed = add_custom_routes(text)
+                    self._q.put(("log", f"自定义线路: 新增 {added} 个, 失败 {failed} 行"))
+                    self._q.put(("apps", None))
+                    self.after(0, lambda: lbl.config(text=f"新增 {added} 个，失败 {failed} 行",
+                                                     fg=GREEN if added else RED))
+                    self.after(0, self._fill_nodes)
+                except Exception as e:
+                    self.after(0, lambda: lbl.config(text=f"失败: {e}", fg=RED))
+            threading.Thread(target=work, daemon=True).start()
+
+        self._btn(bar, "加入线路", do_add, ACCENT).pack(side="right")
+        tk.Label(bar, text="加入后会在「手动选线路」里以「自定义·」开头", font=FONT_S,
+                 bg=PANEL, fg=MUTED).pack(side="right", padx=8)
+
+    def _fill_nodes(self):
+        q = self.ent_search.get().strip().lower()
+        try:
+            names = [p["name"] for p in load_proxies()]
+        except Exception:
+            names = []
+        ok_names = set()
+        if not self.var_all.get():
+            try:
+                data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+                ok_names = {r["name"] for r in data.get("results", []) if r.get("ok")}
+                # 按延迟/速度排序展示
+                ranked = sorted([r for r in data.get("results", []) if r.get("ok")],
+                                key=lambda r: (-(r.get("mbps") or 0), r.get("delay") or 10**9))
+                names = [r["name"] for r in ranked] or names
+            except Exception:
+                pass
+        if q:
+            names = [n for n in names if q in n.lower()]
+        self.lst_nodes.delete(0, "end")
+        for n in names[:2000]:
+            self.lst_nodes.insert("end", n)
+
+    def on_use_node(self):
+        sel = self.lst_nodes.curselection()
+        if not sel:
+            return
+        name = self.lst_nodes.get(sel[0])
+        self._selected_node = name
+        self.lbl_sel.config(text=name)
+
+        def work():
+            ok = set_group("BEST", name) and set_group("PROXY", "BEST")
+            st = load_state()
+            st["best"] = name
+            st["manual"] = True
+            from proxy_common import save_state
+            save_state(st)
+            self._q.put(("log", f"{'✓' if ok else '✗'} 切换线路: {name}"))
+            self._q.put(("status", None))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------ 日志页
+    def _build_log(self):
+        f = self.tab_log
+        sb = tk.Scrollbar(f)
+        sb.pack(side="right", fill="y")
+        self.txt_log = tk.Text(f, font=("Consolas", 9), bg="#0d0f14", fg="#c8d0e0",
+                               relief="flat", bd=0, state="disabled", wrap="word",
+                               yscrollcommand=sb.set, insertbackground=FG)
+        self.txt_log.pack(fill="both", expand=True, padx=(12, 0), pady=12)
+        sb.config(command=self.txt_log.yview)
+
+    def append_log(self, text: str):
+        self.txt_log.configure(state="normal")
+        self.txt_log.insert("end", text.rstrip() + "\n")
+        self.txt_log.see("end")
+        self.txt_log.configure(state="disabled")
+
+    # ------------------------------------------------------------ 线程/队列
+    def _poll_queue(self):
+        try:
+            while True:
+                kind, payload = self._q.get_nowait()
+                if kind == "log":
+                    self.append_log(payload)
+                elif kind == "status":
+                    self.refresh_status()
+                elif kind == "busy":
+                    self._set_busy(payload)
+                elif kind == "apps":
+                    self._render_apps()
+                elif kind == "dl":
+                    done, total, speed = payload
+                    if total:
+                        self.dl_bar["value"] = done / total * 100
+                        self.lbl_dl.config(text=f"{done / 1048576:.1f} / {total / 1048576:.1f} MB  "
+                                                f"{speed / 1048576:.2f} MB/s")
+                    else:
+                        self.lbl_dl.config(text=f"{done / 1048576:.1f} MB  {speed / 1048576:.2f} MB/s")
+                elif kind == "dl_done":
+                    self.lbl_dl.config(text=payload)
+                    self.dl_bar["value"] = 100
+                elif kind == "msg":
+                    messagebox.showinfo("提示", payload)
+                elif kind == "google":
+                    self.lbl_google.config(
+                        text=("✓ Google 可达" if payload else "✗ Google 不可达"),
+                        fg=GREEN if payload else RED)
+        except queue.Empty:
+            pass
+        self.after(120, self._poll_queue)
+
+    def _set_busy(self, busy: bool):
+        self._busy = busy
+        state = "disabled" if busy else "normal"
+        for b in (self.btn_start, self.btn_test, self.btn_off):
+            b.configure(state=state)
+
+    def refresh_status(self):
+        running = core_running()
+        self.lbl_core.config(text="● 核心运行中" if running else "● 核心未启动",
+                             fg=GREEN if running else MUTED)
+        st = load_state()
+        sp = get_system_proxy()
+        global_on = sp.get("enabled") and str(sp.get("server", "")).startswith("127.0.0.1")
+        self.btn_global.config(text="🌐 全局代理: 开" if global_on else "🌐 全局代理: 关",
+                               bg=ORANGE if global_on else PANEL2)
+        best = st.get("best") or "—"
+        self.lbl_route.config(text=f"当前线路: {best}")
+        parts = []
+        if st.get("best_delay"):
+            parts.append(f"延迟 {st['best_delay']} ms")
+        if st.get("best_mbps"):
+            parts.append(f"速度 {st['best_mbps']} Mbps")
+        if st.get("tested_at"):
+            parts.append(f"测速于 {st['tested_at']}")
+        if st.get("ok_count"):
+            parts.append(f"可用 {st['ok_count']}/{st.get('total', '?')}")
+        self.lbl_stats.config(text="  ·  ".join(parts) or "尚未测速")
+        if running:
+            def ping():
+                ok = check_google_via_proxy(MIXED_PORT, timeout=6)
+                self._q.put(("google", ok))
+            threading.Thread(target=ping, daemon=True).start()
+        else:
+            self.lbl_google.config(text="", fg=MUTED)
+    # 队列统一由 _poll_queue 处理
+
+    # ------------------------------------------------------------ 按钮动作
+    def _run_bg(self, fn, *args):
+        def wrap():
+            try:
+                fn(*args)
+            except Exception as e:
+                self._q.put(("log", f"!! {type(e).__name__}: {e}"))
+            finally:
+                self._q.put(("busy", False))
+                self._q.put(("status", None))
+        self._set_busy(True)
+        threading.Thread(target=wrap, daemon=True).start()
+
+    def on_start(self):
+        def work():
+            proxies = load_proxies()
+            if not proxies:
+                self._q.put(("msg", "没有可用节点，先运行 python fetch_nodes.py 抓取节点"))
+                return
+            st = load_state()
+            names = [p["name"] for p in proxies]
+            best = st.get("best") if st.get("best") in names else names[0]
+            write_config(proxies, best)
+            if not apply_config():
+                self._q.put(("log", "!! 核心启动失败"))
+                return
+            set_group("BEST", best)
+            set_group("PROXY", "BEST")
+            self._q.put(("log", f"✓ 代理已启动 127.0.0.1:{MIXED_PORT} (系统代理未改动)"))
+            self._q.put(("log", f"  线路: {best}"))
+        self._run_bg(work)
+
+    def on_toggle_global(self):
+        sp = get_system_proxy()
+        on = sp.get("enabled") and str(sp.get("server", "")).startswith("127.0.0.1")
+        if not on:
+            if not messagebox.askyesno(
+                    "开启全局代理",
+                    "将把 Windows 系统代理改为 127.0.0.1:7890。\n\n"
+                    "原设置会自动备份，可随时点按钮关闭恢复。\n"
+                    "如遇网络异常，点「全局代理」按钮即可关闭。"):
+                return
+            if not core_running():
+                self._run_bg(self._start_then_global)
+                return
+            set_system_proxy(True)
+        else:
+            set_system_proxy(False)
+        self.refresh_status()
+
+    def _start_then_global(self):
+        proxies = load_proxies()
+        if not proxies:
+            self._q.put(("msg", "没有可用节点"))
+            return
+        st = load_state()
+        names = [p["name"] for p in proxies]
+        best = st.get("best") if st.get("best") in names else names[0]
+        write_config(proxies, best)
+        if not apply_config():
+            return
+        set_group("BEST", best)
+        set_group("PROXY", "BEST")
+        set_system_proxy(True)
+        self._q.put(("log", "✓ 全局代理已开启 (原设置已备份)"))
+
+    def on_test(self):
+        def work():
+            self._q.put(("log", "开始测速，请稍候…"))
+            proc = subprocess.Popen([sys.executable, str(ROOT / "proxy_test.py"), "--workers", "24"],
+                                    cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, encoding="utf-8", errors="replace",
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._procs.append(proc)
+            for line in proc.stdout:
+                self._q.put(("log", line))
+            proc.wait()
+            self._q.put(("log", "测速结束"))
+            self._q.put(("apps", None))
+        self._run_bg(work)
+
+    def on_off(self):
+        def work():
+            set_system_proxy(False)
+            stop_core()
+            self._q.put(("log", "✓ 已关闭代理 (系统代理已恢复)"))
+        self._run_bg(work)
+
+    def on_open_url(self):
+        url = self.ent_url.get().strip()
+        if not url:
+            return
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        apps = smart_tools.load_apps()
+        app = next((a for a in apps if a.get("browser")), None)
+        if not app:
+            self._q.put(("msg", "未找到 Edge/Chrome"))
+            return
+        self._launch(app, url)
+
+    def on_launch_app(self, app):
+        self._launch(app, None)
+
+    def _launch(self, app, url):
+        if not core_running():
+            self._q.put(("msg", "请先点「启动代理」，再启动应用"))
+            return
+        try:
+            smart_tools.launch_app(app, MIXED_PORT, url)
+            self._q.put(("log", f"✓ 启动 {app['name']} (走代理)"))
+        except Exception as e:
+            self._q.put(("log", f"启动失败: {e}"))
+
+    def on_add_app(self):
+        path = filedialog.askopenfilename(title="选择程序 (exe)", filetypes=[("程序", "*.exe"), ("所有文件", "*.*")])
+        if not path:
+            return
+        name = Path(path).stem
+        smart_tools.add_app(name, path)
+        self._render_apps()
+        self._q.put(("log", f"已添加应用: {name}"))
+
+    def on_download(self):
+        url = self.ent_dl.get().strip()
+        if not url:
+            return
+        if not core_running():
+            self._q.put(("msg", "请先点「启动代理」，再下载"))
+            return
+
+        def work():
+            try:
+                p = smart_tools.download_file(url, progress=lambda d, t, s: self._q.put(("dl", (d, t, s))))
+                self._q.put(("dl_done", f"✓ 下载完成: {p}"))
+                self._q.put(("log", f"✓ 下载完成: {p}"))
+            except Exception as e:
+                self._q.put(("log", f"下载失败: {e}"))
+                self._q.put(("dl_done", "下载失败"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_close(self):
+        for p in self._procs:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        self.destroy()
+
+
+def main():
+    app = App()
+    app.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
