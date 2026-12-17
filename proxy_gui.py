@@ -57,6 +57,10 @@ FONT_T = ("Microsoft YaHei UI", 13, "bold")
 FONT_S = ("Microsoft YaHei UI", 9)
 FONT_BIG = ("Microsoft YaHei UI", 24, "bold")
 
+# 延迟分段阈值 (毫秒): ≤FAST_MS 绿色(优), ≤OK_MS 黄色(中), 超过 红色(慢)
+FAST_MS = 1000
+OK_MS = 2500
+
 
 class App(tk.Tk):
     def __init__(self):
@@ -223,34 +227,59 @@ class App(tk.Tk):
         top.pack(fill="x", padx=16, pady=(12, 6))
         tk.Label(top, text="搜索节点:", font=FONT, bg=PANEL, fg=FG).pack(side="left")
         self.ent_search = tk.Entry(top, font=FONT, bg=PANEL2, fg=FG, insertbackground=FG,
-                                   relief="flat", bd=0, width=28)
+                                   relief="flat", bd=0, width=24)
         self.ent_search.pack(side="left", padx=8, ipady=5)
         self.ent_search.bind("<KeyRelease>", lambda e: self._fill_nodes())
-        self.var_all = tk.BooleanVar(value=False)
-        tk.Checkbutton(top, text="显示全部(含未测通)", variable=self.var_all, command=self._fill_nodes,
-                       bg=PANEL, fg=FG, selectcolor=PANEL2, activebackground=PANEL,
-                       activeforeground=FG, font=FONT_S).pack(side="left", padx=8)
-        tk.Label(top, text="当前:", font=FONT, bg=PANEL, fg=FG).pack(side="left", padx=(12, 4))
+        self._btn(top, "⟳ 重新测速", self.on_test, PANEL2).pack(side="left", padx=(4, 8))
+        tk.Label(top, text="当前:", font=FONT, bg=PANEL, fg=FG).pack(side="left", padx=(8, 4))
         self.lbl_sel = tk.Label(top, text="—", font=FONT_B, bg=PANEL, fg=ACCENT)
         self.lbl_sel.pack(side="left")
 
+        # 颜色图例
+        legend = tk.Frame(f, bg=PANEL)
+        legend.pack(fill="x", padx=16, pady=(0, 4))
+        tk.Label(legend, text="延迟:", font=FONT_S, bg=PANEL, fg=MUTED).pack(side="left")
+        for txt, color in ((f"≤{FAST_MS}ms 优", GREEN), (f"≤{OK_MS}ms 中", ORANGE),
+                           (f">{OK_MS}ms 慢", RED)):
+            tk.Label(legend, text="●", font=FONT_S, bg=PANEL, fg=color).pack(side="left", padx=(8, 2))
+            tk.Label(legend, text=txt, font=FONT_S, bg=PANEL, fg=MUTED).pack(side="left")
+        tk.Label(legend, text="   （已按延迟从低到高排序；连不上的节点不显示）",
+                 font=FONT_S, bg=PANEL, fg=MUTED).pack(side="left")
+
         body = tk.Frame(f, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=16, pady=(0, 10))
-        sb = tk.Scrollbar(body)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+        style = ttk.Style(self)
+        style.configure("Node.Treeview", background=PANEL2, fieldbackground=PANEL2,
+                        foreground=FG, borderwidth=0, rowheight=24, font=FONT_S)
+        style.configure("Node.Treeview.Heading", background=PANEL, foreground=MUTED,
+                        borderwidth=0, font=FONT_S)
+        style.map("Node.Treeview", background=[("selected", ACCENT)],
+                  foreground=[("selected", "#ffffff")])
+        sb = ttk.Scrollbar(body, orient="vertical")
         sb.pack(side="right", fill="y")
-        self.lst_nodes = tk.Listbox(body, font=FONT_S, bg=PANEL2, fg=FG, selectbackground=ACCENT,
-                                    relief="flat", bd=0, highlightthickness=0, activestyle="none",
-                                    yscrollcommand=sb.set)
-        self.lst_nodes.pack(side="left", fill="both", expand=True)
-        sb.config(command=self.lst_nodes.yview)
-        self.lst_nodes.bind("<Double-Button-1>", lambda e: self.on_use_node())
-        self.lst_nodes.bind("<Return>", lambda e: self.on_use_node())
+        self.tree = ttk.Treeview(body, columns=("delay", "site", "name"), show="headings",
+                                 style="Node.Treeview", yscrollcommand=sb.set, selectmode="browse")
+        self.tree.heading("delay", text="延迟")
+        self.tree.heading("site", text="站点")
+        self.tree.heading("name", text="节点")
+        self.tree.column("delay", width=88, anchor="e", stretch=False)
+        self.tree.column("site", width=76, anchor="center", stretch=False)
+        self.tree.column("name", width=540, anchor="w")
+        self.tree.tag_configure("fast", foreground=GREEN)
+        self.tree.tag_configure("mid", foreground=ORANGE)
+        self.tree.tag_configure("slow", foreground=RED)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.config(command=self.tree.yview)
+        self.tree.bind("<Double-Button-1>", lambda e: self.on_use_node())
+        self.tree.bind("<Return>", lambda e: self.on_use_node())
+        self._node_map: dict[str, str] = {}
+
         btns = tk.Frame(f, bg=PANEL)
         btns.pack(fill="x", padx=16, pady=(0, 12))
         self._btn(btns, "使用选中节点", self.on_use_node, ACCENT).pack(side="left")
         self._btn(btns, "＋ 添加自定义线路", self.on_add_route, PANEL2).pack(side="left", padx=8)
-        tk.Label(btns, text="双击节点也可切换；自定义线路排最前", font=FONT_S,
-                 bg=PANEL, fg=MUTED).pack(side="left", padx=6)
+        self.lbl_count = tk.Label(btns, text="", font=FONT_S, bg=PANEL, fg=MUTED)
+        self.lbl_count.pack(side="left", padx=8)
 
     def on_add_route(self):
         """粘贴自建线路 URI 或订阅链接, 加入后自动刷新列表。"""
@@ -291,52 +320,69 @@ class App(tk.Tk):
                  bg=PANEL, fg=MUTED).pack(side="right", padx=8)
 
     def _fill_nodes(self):
+        """按延迟从低到高排序填入列表; 只显示能连通的节点, 并按延迟分段着色。"""
         q = self.ent_search.get().strip().lower()
+        rows: list[dict] = []
         try:
-            names = [p["name"] for p in load_proxies()]
+            data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+            rows = [r for r in data.get("results", []) if r.get("ok")]
         except Exception:
-            names = []
-        prefix = ""
-        ranked = names
-        if not self.var_all.get():
-            try:
-                data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-                # 按双站可用 + 延迟排序展示
-                def rkey(r):
-                    if r.get("delay_G") and r.get("delay_H"):
-                        return (0, min(r["delay_G"], r["delay_H"]))
-                    if r.get("delay_G"):
-                        return (1, r["delay_G"])
-                    if r.get("delay_H"):
-                        return (2, r["delay_H"])
-                    return (3, 10**9)
-                okrows = [r for r in data.get("results", []) if r.get("ok")]
-                ranked = [r["name"] for r in sorted(okrows, key=rkey)] or names
-                # 前缀加站点标签: [GH] / [G] / [H]
-                def tagpfx(n):
-                    row = next((r for r in okrows if r["name"] == n), None)
-                    if not row:
-                        return n
-                    return "[" + "/".join(row.get("tags") or []) + "] " + n
-                prefix = "tagged"
-                ranked = [tagpfx(n) for n in ranked]
-            except Exception:
-                pass
-        if q:
-            ranked = [n for n in ranked if q in n.lower()]
-        self.lst_nodes.delete(0, "end")
-        for n in ranked[:2000]:
-            self.lst_nodes.insert("end", n)
+            rows = []
+
+        # 本地已有节点名集合 (测速结果里的节点可能已被新一批覆盖)
+        try:
+            local_names = {p["name"] for p in load_proxies()}
+        except Exception:
+            local_names = set()
+
+        def best_delay(r):
+            ds = [x for x in (r.get("delay_G"), r.get("delay_H")) if x]
+            return min(ds) if ds else 10**9
+
+        # 排序: 双站可用优先, 然后按最低延迟升序
+        def sort_key(r):
+            both = 1 if (r.get("delay_G") and r.get("delay_H")) else 0
+            return (-both, best_delay(r))
+
+        rows.sort(key=sort_key)
+
+        self.tree.delete(*self.tree.get_children())
+        self._node_map.clear()
+        shown = 0
+        for r in rows:
+            name = r.get("name", "")
+            if name not in local_names:      # 本地已无该节点, 跳过
+                continue
+            if q and q not in name.lower():
+                continue
+            d = best_delay(r)
+            if d >= 10**9:
+                continue                      # 没有有效延迟 = 连不上, 不显示
+            iid = f"n{shown}"
+            tags = r.get("tags") or []
+            site = "谷歌+GitHub" if len(tags) == 2 else ("谷歌" if "G" in tags else "GitHub")
+            self.tree.insert("", "end", iid=iid, values=(f"{d} ms", site, name),
+                             tags=(self._delay_tag(d),))
+            self._node_map[iid] = name
+            shown += 1
+        self.lbl_count.config(text=f"共 {shown} 个可用节点（已按延迟排序）" if shown else "暂无可用节点，请先测速")
+
+    @staticmethod
+    def _delay_tag(ms: int) -> str:
+        """延迟分段: 绿(优) / 黄(中) / 红(慢)。"""
+        if ms <= FAST_MS:
+            return "fast"
+        if ms <= OK_MS:
+            return "mid"
+        return "slow"
 
     def on_use_node(self):
-        sel = self.lst_nodes.curselection()
+        sel = self.tree.selection()
         if not sel:
             return
-        display = self.lst_nodes.get(sel[0])
-        # 带标签前缀 "[GH] name" → 去掉前缀取真实节点名
-        name = display
-        if display.startswith("[") and "] " in display:
-            name = display.split("] ", 1)[1]
+        name = self._node_map.get(sel[0], "")
+        if not name:
+            return
         self._selected_node = name
         self.lbl_sel.config(text=name)
 
