@@ -1,7 +1,7 @@
 {
-  "updated_at": "2026-12-18T01:03:48",
-  "total_uris": 824,
-  "clash_nodes": 729,
+  "updated_at": "2026-12-18T01:10:53",
+  "total_uris": 1164,
+  "clash_nodes": 916,
   "singbox_outbounds": 31,
   "sources": {
     "apis_github": {
@@ -25,6 +25,14 @@
       "singbox": 0,
       "files": 3,
       "failed": 0
+    },
+    "mibei77": {
+      "uris": 452,
+      "clash": 362,
+      "singbox": 0,
+      "files": 4,
+      "failed": 0,
+      "articles": 2
     }
   }
 }

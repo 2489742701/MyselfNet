@@ -9,6 +9,7 @@
 | 1 | `q3dlaxpoaq.github.io/APIs/` | GitHub Pages 直连 API，含 V2rayN（cg0~4.txt）与 Clash（sc0~4.yaml）格式 |
 | 2 | `freeclashnode.com` | 论坛每日节点帖，以文章 URL 中的**时间关键字**定位最新文章，再提取 `node.freeclashnode.com/uploads/` 下的订阅文件 |
 | 3 | `github.com/Alvin9999-max/fanqiang/wiki` | GitHub wiki 节点页（v2ray / ss / Goflyway 免费账号），节点 URI 直接内嵌在页面正文；付费推广页（Just-My-Socks、V2free机场）不抓 |
+| 4 | `mibei77.com` | 每日精选节点文章，节点在正文"二、免费节点数据"的 `aa.mibei77.com` 订阅文件中；以**文章标题日期**做时间校验 |
 
 ### 防错机制
 
@@ -16,6 +17,7 @@
 - **广告过滤**：只接受 `/free-node/` 路径下带日期的文章；排除 `/go/` 推广跳转、`paid-subscribe` 机场推荐；订阅链接只信任 `node.freeclashnode.com/uploads/` 域名；"高速机场推荐"等推广段落天然不会被下载。
 - **文件缺席处理**：站点每天发布的文件数量不同，返回"温馨提示"错误页的文件按当日不存在跳过，不影响整体运行。
 - **wiki 页面解析**：先剥离 `<script>` 数据载荷（其中 URI 含 `\u0026` 转义，直接提取会得到截断的假节点），再反转义 HTML 实体（`&amp;` → `&`），保证 URI 参数完整；不走 `raw.githubusercontent.com`（国内被墙），直接解析 `github.com` 渲染页。
+- **mibei77 时间校验**：文章为数字 ID 页，URL 不含日期，改为解析**标题中的日期**（"2026年12月17日免费精选节点…"），非法/未来/超龄文章直接丢弃；机场推广是 `/?golink=` 跳转与官网链接，不匹配 `aa.mibei77.com` 订阅域名，天然过滤。
 - **编码修复**：强制 UTF-8 解码（GitHub Pages 会误报 ISO-8859-1，导致 Clash YAML 出现非法字符解析失败）。
 - **去重**：按 `协议 + 服务器 + 端口 + 凭据` 四元组去重，同一机场多个账号（共用入口地址、不同 UUID）不会被误杀。
 

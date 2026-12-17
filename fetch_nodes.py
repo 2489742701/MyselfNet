@@ -10,6 +10,9 @@
   3. https://github.com/Alvin9999-max/fanqiang/wiki — GitHub wiki 节点页 (v2ray/ss/Goflyway 免费账号),
                                                节点 URI 直接内嵌在页面正文中; 不走 raw.githubusercontent
                                                (国内被墙), 页面中 Just-My-Socks/V2free 付费推广不抓。
+   4. https://www.mibei77.com/                — 每日精选节点文章, 节点在"二、免费节点数据"
+                                                的 aa.mibei77.com 订阅文件中; 以标题日期做时间校验,
+                                                机场推荐(golink 跳转/付费机场)天然不匹配订阅域名。
 
 输出 (output/):
   nodes.txt      明文节点链接 (vmess/vless/trojan/ss/ssr/hysteria2...)
@@ -52,6 +55,10 @@ WIKI_PAGES = (
     ("ss免费账号", "ss%E5%85%8D%E8%B4%B9%E8%B4%A6%E5%8F%B7"),
     ("Goflyway免费账号", "Goflyway%E5%85%8D%E8%B4%B9%E8%B4%A6%E5%8F%B7"),
 )
+MIBEI_CATEGORY = "https://www.mibei77.com/category/jiedian"
+# 仅信任 aa.mibei77.com 域的订阅文件; 机场推广是 golink 跳转/官网链接, 不会匹配
+MIBEI_SUB_RE = re.compile(r"https://aa\.mibei77\.com/[^\s'\"<>\)\\]+?\.(?:txt|yaml|json)")
+MIBEI_TITLE_DATE = re.compile(r"(\d{4})年(\d{2})月(\d{2})日")
 
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -312,6 +319,73 @@ def fetch_source_fcn(session: requests.Session, max_articles: int, max_days: int
     return stats
 
 
+# ---------------------------------------------------------------- 源4: mibei77 每日精选
+def fetch_source_mibei(session: requests.Session, max_articles: int, max_days: int) -> dict:
+    """抓取 mibei77 节点分类页最新文章, 从正文提取 aa.mibei77.com 订阅文件并下载。
+
+    时间校验: 文章标题需含合法日期 (非法/未来日期/超龄文章直接丢弃);
+    广告天然过滤: 机场推广是 /?golink=... 跳转或官网链接, 不匹配订阅域名。
+    """
+    log("== 源4: mibei77.com (标题日期校验) ==")
+    stats = {"uris": [], "clash": [], "singbox": [], "files": 0, "failed": 0, "articles": 0}
+
+    cat = http_get(MIBEI_CATEGORY, session=session)
+    if not cat:
+        log("  ✗ 分类页获取失败")
+        stats["failed"] = -1
+        return stats
+    # 文章为数字 ID 静态页, 按 ID 倒序即发布顺序倒序
+    article_ids = sorted({n for n in re.findall(r'href="https://www\.mibei77\.com/(\d+)\.html"', cat)},
+                         key=int, reverse=True)
+    if not article_ids:
+        log("  ✗ 分类页中未发现文章链接")
+        return stats
+
+    for aid in article_ids[:max_articles]:
+        url = f"https://www.mibei77.com/{aid}.html"
+        page = http_get(url, session=session)
+        if not page:
+            stats["failed"] += 1
+            continue
+        # 标题日期校验: 非法/未来/超龄直接丢弃 (防止抓到错误时间或陈年旧文)
+        title_m = re.search(r"<title>([^<]+)</title>", page) or re.search(r"<h1[^>]*>([^<]+)</h1>", page)
+        title = html_lib.unescape(title_m.group(1)) if title_m else ""
+        d = None
+        md = MIBEI_TITLE_DATE.search(title)
+        if md:
+            try:
+                d = dt.date(int(md.group(1)), int(md.group(2)), int(md.group(3)))
+            except ValueError:
+                d = None
+        if d is None:
+            log(f"  ✗ {aid}: 标题无合法日期, 跳过")
+            continue
+        if d > TODAY or (TODAY - d).days > max_days:
+            log(f"  ✗ {aid}: 标题日期异常 ({d}), 跳过")
+            continue
+        stats["articles"] += 1
+        log(f"  文章 {d}: {url}")
+        # 正文剥 script 防截断, 反转义实体后提取订阅链接
+        body = html_lib.unescape(re.sub(r"<script\b.*?</script>", "", page, flags=re.S | re.I))
+        subs = sorted(set(MIBEI_SUB_RE.findall(body)))
+        if not subs:
+            log("    文章内未发现 aa.mibei77.com 订阅链接")
+            continue
+        for up in subs:
+            kind, uris, proxies, outs = download_and_parse(up, session)
+            if kind in ("fail", "missing"):
+                stats["failed"] += 1
+                log(f"    - {up.rsplit('/', 1)[-1]} ({'文件当日不存在' if kind == 'missing' else '下载失败'})")
+            else:
+                stats["files"] += 1
+                stats["uris"] += uris
+                stats["clash"] += proxies
+                stats["singbox"] += outs
+                n = len(uris) or len(proxies) or len(outs)
+                log(f"    ✓ {up.rsplit('/', 1)[-1]}: {n} 个节点 ({kind})")
+    return stats
+
+
 # ---------------------------------------------------------------- 合并去重
 def dedup_uris(uris: list[str]) -> list[str]:
     """两级去重: ① 整串完全相同 ② 同协议+server+port+凭据 (同一账号重复发布视为同一节点)。
@@ -498,12 +572,15 @@ def main() -> int:
         "apis_github": fetch_source_apis(session),
         "freeclashnode": fetch_source_fcn(session, args.max_articles, args.days),
         "alvin9999_wiki": fetch_source_wiki(session),
+        "mibei77": fetch_source_mibei(session, args.max_articles, args.days),
     }
 
     all_uris = (stats["apis_github"]["uris"] + stats["freeclashnode"]["uris"]
-                + stats["alvin9999_wiki"]["uris"])
-    all_clash = stats["apis_github"]["clash"] + stats["freeclashnode"]["clash"]
-    all_sb = stats["apis_github"]["singbox"] + stats["freeclashnode"]["singbox"]
+                + stats["alvin9999_wiki"]["uris"] + stats["mibei77"]["uris"])
+    all_clash = (stats["apis_github"]["clash"] + stats["freeclashnode"]["clash"]
+                 + stats["mibei77"]["clash"])
+    all_sb = (stats["apis_github"]["singbox"] + stats["freeclashnode"]["singbox"]
+              + stats["mibei77"]["singbox"])
 
     uris = dedup_uris(all_uris)
     clash_proxies, clash_names = merge_clash(all_clash)
