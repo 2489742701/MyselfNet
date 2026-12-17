@@ -1,0 +1,23 @@
+{
+  "updated_at": "2026-12-18T00:57:20",
+  "total_uris": 820,
+  "clash_nodes": 729,
+  "singbox_outbounds": 31,
+  "sources": {
+    "apis_github": {
+      "uris": 268,
+      "clash": 458,
+      "singbox": 0,
+      "files": 9,
+      "failed": 1
+    },
+    "freeclashnode": {
+      "uris": 784,
+      "clash": 527,
+      "singbox": 55,
+      "files": 10,
+      "failed": 8,
+      "articles": 2
+    }
+  }
+}

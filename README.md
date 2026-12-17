@@ -1,0 +1,68 @@
+# 免费节点自动抓取工具
+
+自动从公开渠道抓取免费代理节点（机场分享），生成可直接导入客户端的订阅文件，并通过 GitHub Actions 全自动定时运行、自动提交更新。
+
+## 数据源
+
+| 源 | 地址 | 说明 |
+|---|---|---|
+| 1 | `q3dlaxpoaq.github.io/APIs/` | GitHub Pages 直连 API，含 V2rayN（cg0~4.txt）与 Clash（sc0~4.yaml）格式 |
+| 2 | `freeclashnode.com` | 论坛每日节点帖，以文章 URL 中的**时间关键字**定位最新文章，再提取 `node.freeclashnode.com/uploads/` 下的订阅文件 |
+
+### 防错机制
+
+- **时间校验**：文章日期从 URL 提取并严格解析，非法日期 / 未来日期 / 超过回溯期（默认 5 天）的一律丢弃，避免抓到错误时间的老帖。
+- **广告过滤**：只接受 `/free-node/` 路径下带日期的文章；排除 `/go/` 推广跳转、`paid-subscribe` 机场推荐；订阅链接只信任 `node.freeclashnode.com/uploads/` 域名；"高速机场推荐"等推广段落天然不会被下载。
+- **文件缺席处理**：站点每天发布的文件数量不同，返回"温馨提示"错误页的文件按当日不存在跳过，不影响整体运行。
+- **编码修复**：强制 UTF-8 解码（GitHub Pages 会误报 ISO-8859-1，导致 Clash YAML 出现非法字符解析失败）。
+- **去重**：按 `协议 + 服务器 + 端口 + 凭据` 四元组去重，同一机场多个账号（共用入口地址、不同 UUID）不会被误杀。
+
+## 输出文件（`output/` 目录）
+
+| 文件 | 用途 |
+|---|---|
+| `nodes.txt` | 全部节点链接明文（vmess/vless/trojan/ss/ssr/hysteria2/wireguard/anytls/tuic...） |
+| `sub_base64.txt` | Base64 订阅，V2rayN / Shadowrocket / NekoBox 直接"从剪贴板导入订阅" |
+| `clash.yaml` | 合并去重后的 Clash 完整配置（含 PROXY 手动选择组 + AUTO 自动测速组） |
+| `singbox.json` | 合并去重后的 Sing-Box 配置 |
+| `report.json` | 本次抓取统计（各源文件数、节点数、时间） |
+
+## GitHub 自动化部署
+
+1. 在 GitHub 新建一个仓库（建议 Private）。
+2. 把本目录推送上去：
+
+   ```bash
+   git init
+   git add -A
+   git commit -m "init: 免费节点抓取工具"
+   git branch -M main
+   git remote add origin https://github.com/<你的用户名>/<仓库名>.git
+   git push -u origin main
+   ```
+
+3. 无需配置任何 Secret——workflow 使用内置 `GITHUB_TOKEN`（已在 workflow 中声明 `contents: write` 权限）。
+4. 之后每天北京时间 08:30 / 20:30 自动抓取，有更新就自动提交到仓库；也可以在 **Actions → Fetch Free Nodes → Run workflow** 手动触发。
+5. 客户端订阅链接（把用户名/仓库名替换掉）：
+
+   ```
+   https://raw.githubusercontent.com/<用户名>/<仓库名>/main/output/sub_base64.txt
+   ```
+
+## 本地运行
+
+```bash
+pip install -r requirements.txt
+python fetch_nodes.py                # 默认: 回溯 5 天, 最多抓 2 篇最新文章
+python fetch_nodes.py --days 10 --max-articles 3 --outdir output
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--days` | 5 | 论坛文章回溯天数 |
+| `--max-articles` | 2 | 最新 N 篇每日节点帖 |
+| `--outdir` | output | 输出目录 |
+
+## 免责声明
+
+所有节点均来自公开互联网分享，仅供学习测试与临时使用，请勿用于非法用途；免费节点不稳定且存在隐私风险，重要流量请使用付费服务。

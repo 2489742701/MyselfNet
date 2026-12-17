@@ -1,0 +1,44 @@
+name: Fetch Free Nodes
+
+# 定时抓取免费节点并自动提交到仓库
+# cron 为 UTC 时间: 00:30 / 12:30 = 北京时间 08:30 / 20:30 (节点站每日更新, 一天两次足够)
+on:
+  schedule:
+    - cron: "30 0,12 * * *"
+  workflow_dispatch: {}   # 支持在 Actions 页面手动触发
+
+permissions:
+  contents: write         # 允许 GITHUB_TOKEN 推送提交
+
+concurrency:
+  group: fetch-nodes
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch nodes
+        run: python fetch_nodes.py --days 5 --max-articles 2
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "auto: 更新免费节点 $(date -u '+%Y-%m-%d %H:%M UTC')"
+            git push
+          else
+            echo "节点无变化, 跳过提交"
+          fi

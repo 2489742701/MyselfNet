@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+免费节点自动抓取工具
+====================
+数据源:
+  1. https://q3dlaxpoaq.github.io/APIs/      — GitHub Pages 直连 API (cg*.txt / sc*.yaml)
+  2. https://www.freeclashnode.com/          — 论坛站, 以文章 URL 中的时间关键字定位每日最新节点帖,
+                                               自动过滤广告(/go/跳转、机场推广)与错误日期。
+
+输出 (output/):
+  nodes.txt      明文节点链接 (vmess/vless/trojan/ss/ssr/hysteria2...)
+  sub_base64.txt base64 订阅 (V2rayN / Shadowrocket 直接导入)
+  clash.yaml     合并后的 Clash 配置
+  singbox.json   合并后的 Sing-Box 配置
+  report.json    本次抓取统计报告
+
+用法:
+  python fetch_nodes.py [--days 5] [--max-articles 2] [--outdir output]
+"""
+
+import argparse
+import base64
+import datetime as dt
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import requests
+import yaml
+
+try:  # Windows 控制台中文输出保护
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+# ---------------------------------------------------------------- 常量
+APIS_INDEX = "https://q3dlaxpoaq.github.io/APIs/"
+FCN_HOME = "https://www.freeclashnode.com/"
+FCN_CATEGORY = "https://www.freeclashnode.com/free-node/"
+
+HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+    "Accept": "*/*",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
+
+VALID_SCHEMES = (
+    "vmess://", "vless://", "trojan://", "ss://", "ssr://",
+    "hysteria://", "hysteria2://", "hy2://", "tuic://",
+    "socks://", "socks5://", "wireguard://", "anytls://",
+)
+
+# 时间关键字: 文章 URL 中的日期 (错误时间/非法日期直接丢弃)
+DATE_IN_URL = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+# 文章页中真正的订阅文件 (仅信任 node.freeclashnode.com/uploads 域, 避免广告链接混入)
+UPLOAD_RE = re.compile(
+    r"https?://node\.freeclashnode\.com/uploads/(\d{4})/(\d{2})/[A-Za-z0-9_\-]+\.(?:txt|yaml|json)"
+)
+# 注意: 协议头必须用非捕获组, 否则 findall 只返回协议名而非完整 URI
+URI_RE = re.compile(r"(?:" + "|".join(re.escape(s) for s in VALID_SCHEMES) + r")[^\s<>'\"\\]+")
+
+TODAY = dt.date.today()
+
+
+def log(msg: str) -> None:
+    print(f"[{dt.datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- 网络层
+def http_get(url: str, timeout: int = 20, retries: int = 2, session: requests.Session | None = None) -> str | None:
+    """带重试的 GET, 失败返回 None (不抛异常, 单点失败不影响整体)。"""
+    s = session or requests
+    for attempt in range(retries + 1):
+        try:
+            r = s.get(url, headers=HEADERS, timeout=timeout)
+            if r.status_code == 200:
+                # 强制 UTF-8 解码 (GitHub Pages 会误报 ISO-8859-1 导致 yaml 出现非法字符)
+                return r.content.decode("utf-8", errors="replace")
+            log(f"  HTTP {r.status_code} <- {url}")
+        except Exception as e:
+            log(f"  请求失败({attempt + 1}/{retries + 1}): {type(e).__name__}: {e} <- {url}")
+        if attempt < retries:
+            time.sleep(2)
+    return None
+
+
+# ---------------------------------------------------------------- 解析层
+def b64_decode(text: str) -> str | None:
+    """尽力 base64 解码 (自动补 padding, 支持 urlsafe), 失败返回 None。"""
+    t = "".join(text.split())
+    if not t or not re.fullmatch(r"[A-Za-z0-9+/_\-]+={0,3}", t):
+        return None
+    for norm in (t, t.replace("-", "+").replace("_", "/")):
+        try:
+            pad = norm + "=" * (-len(norm) % 4)
+            raw = base64.b64decode(pad, validate=True)
+            out = raw.decode("utf-8", errors="strict")
+            if "://" in out or "@" in out:
+                return out
+        except Exception:
+            continue
+    return None
+
+
+def extract_uris(text: str) -> list[str]:
+    """从明文或 base64 文本提取节点 URI 列表 (自动去重、校验协议头)。"""
+    if not text:
+        return []
+    uris = URI_RE.findall(text)
+    if not uris:  # 整文件可能是 base64
+        decoded = b64_decode(text)
+        if decoded:
+            uris = URI_RE.findall(decoded)
+    return [u.strip().rstrip("\\") for u in uris if len(u) > 10]
+
+
+def parse_clash_yaml(text: str) -> list[dict]:
+    """解析 Clash yaml, 返回 proxies 列表。"""
+    try:
+        data = yaml.safe_load(text)
+        if isinstance(data, dict) and isinstance(data.get("proxies"), list):
+            return [p for p in data["proxies"] if isinstance(p, dict) and p.get("server") and p.get("port")]
+    except Exception as e:
+        log(f"  Clash yaml 解析失败: {type(e).__name__}: {e}")
+    return []
+
+
+def parse_singbox_json(text: str) -> list[dict]:
+    """解析 Sing-Box json, 返回 outbound 列表 (排除 direct/block/dns)。"""
+    try:
+        data = json.loads(text)
+        out = data.get("outbounds", []) if isinstance(data, dict) else []
+        skip = {"direct", "block", "dns", "selector", "urltest"}
+        return [o for o in out if isinstance(o, dict) and o.get("type") not in skip and o.get("tag")]
+    except Exception as e:
+        log(f"  Sing-Box json 解析失败: {type(e).__name__}: {e}")
+    return []
+
+
+def download_and_parse(url: str, session: requests.Session | None = None) -> tuple[str, list[str], list[dict], list[dict]]:
+    """下载单个订阅文件, 按 (kind, uris, clash_proxies, singbox_outbounds) 返回。
+
+    HTML 响应 (站点"温馨提示"错误页) 视为文件当日不存在 → kind='missing'。
+    """
+    text = http_get(url, session=session)
+    if text is None or not text.strip():
+        return "fail", [], [], []
+    head = text[:512].lower()
+    if "<html" in head or "<!doctype" in head or "<style" in head:
+        return "missing", [], [], []
+    if url.endswith(".yaml"):
+        proxies = parse_clash_yaml(text)
+        return "clash", [], proxies, []
+    if url.endswith(".json"):
+        outs = parse_singbox_json(text)
+        return "singbox", [], [], outs
+    return "v2ray", extract_uris(text), [], []
+
+
+# ---------------------------------------------------------------- 源1: q3dlaxpoaq GitHub Pages
+def fetch_source_apis(session: requests.Session) -> dict:
+    log("== 源1: q3dlaxpoaq.github.io/APIs ==")
+    stats = {"uris": [], "clash": [], "singbox": [], "files": 0, "failed": 0}
+    html = http_get(APIS_INDEX, session=session)
+    if not html:
+        log("  API 索引页获取失败")
+        stats["failed"] = -1
+        return stats
+    links = sorted(set(re.findall(r'href="((?:cg\d+\.txt)|(?:sc\d+\.yaml))"', html)))
+    if not links:
+        log("  索引页中未发现 API 文件链接")
+        return stats
+    for link in links:
+        url = APIS_INDEX + link
+        kind, uris, proxies, outs = download_and_parse(url, session)
+        if kind in ("fail", "missing"):
+            stats["failed"] += 1
+            log(f"  ✗ {link} ({'文件缺失' if kind == 'missing' else '空或失败'})")
+        else:
+            stats["files"] += 1
+            stats["uris"] += uris
+            stats["clash"] += proxies
+            stats["singbox"] += outs
+            n = len(uris) or len(proxies) or len(outs)
+            log(f"  ✓ {link}: {n} 个节点 ({kind})")
+    return stats
+
+
+# ---------------------------------------------------------------- 源2: freeclashnode 论坛 (按时间关键字)
+def parse_article_date(url_path: str) -> dt.date | None:
+    """从文章 URL 提取日期并严格校验 (非法/未来日期 = 错误时间, 直接丢弃)。"""
+    m = DATE_IN_URL.search(url_path)
+    if not m:
+        return None
+    try:
+        d = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+    if d > TODAY:                       # 未来日期不可信
+        return None
+    if (TODAY - d).days > 400:          # 太旧, 日期解析错误
+        return None
+    return d
+
+
+def find_latest_articles(html: str, max_articles: int, max_days: int) -> list[tuple[dt.date, str]]:
+    """从首页/分类页提取 /free-node/ 下带日期的文章链接, 按日期倒序取最新 N 篇。
+
+    过滤: 只留 /free-node/ 路径; 排除 /go/ 广告跳转、/news/、/paid-subscribe/ 等;
+          日期非法或超龄的文章丢弃。
+    """
+    raw_links = re.findall(r'href="(/free-node/[^"\'#]+\.htm)"', html)
+    articles: dict[str, dt.date] = {}
+    for path in raw_links:
+        if "/go/" in path or "paid-subscribe" in path:
+            continue  # 广告跳转
+        d = parse_article_date(path)
+        if d is None:
+            continue  # 无日期 / 非法日期 → 不是每日节点帖或时间错误
+        if (TODAY - d).days > max_days:
+            continue
+        articles[path] = d
+    ordered = sorted(articles.items(), key=lambda kv: kv[1], reverse=True)
+    seen, result = set(), []
+    for path, d in ordered:
+        if path in seen:
+            continue
+        seen.add(path)
+        result.append((d, "https://www.freeclashnode.com" + path))
+        if len(result) >= max_articles:
+            break
+    return result
+
+
+def fetch_source_fcn(session: requests.Session, max_articles: int, max_days: int) -> dict:
+    log(f"== 源2: freeclashnode.com (时间关键字, 回溯 {max_days} 天) ==")
+    stats = {"uris": [], "clash": [], "singbox": [], "files": 0, "failed": 0, "articles": 0}
+
+    html = http_get(FCN_HOME, session=session)
+    articles = find_latest_articles(html, max_articles, max_days) if html else []
+    if not articles:  # 首页失败 → 兜底抓 /free-node/ 分类页
+        log("  首页无文章, 兜底尝试 /free-node/ 分类页")
+        html = http_get(FCN_CATEGORY, session=session)
+        articles = find_latest_articles(html, max_articles, max_days) if html else []
+    if not articles:
+        log("  ✗ 未找到有效的每日节点文章 (首页与分类页均失败)")
+        stats["failed"] = -1
+        return stats
+
+    for d, url in articles:
+        log(f"  文章 {d}: {url}")
+        page = http_get(url, session=session)
+        if not page:
+            stats["failed"] += 1
+            continue
+        stats["articles"] += 1
+        uploads = sorted(set(m.group(0) for m in UPLOAD_RE.finditer(page)))
+        if not uploads:
+            log("    文章内未发现 uploads 订阅链接")
+            continue
+        for up in uploads:
+            kind, uris, proxies, outs = download_and_parse(up, session)
+            if kind in ("fail", "missing"):
+                stats["failed"] += 1
+                log(f"    - {up.rsplit('/', 1)[-1]} ({'文件当日不存在' if kind == 'missing' else '下载失败'})")
+            else:
+                stats["files"] += 1
+                stats["uris"] += uris
+                stats["clash"] += proxies
+                stats["singbox"] += outs
+                n = len(uris) or len(proxies) or len(outs)
+                log(f"    ✓ {up.rsplit('/', 1)[-1]}: {n} 个节点 ({kind})")
+    return stats
+
+
+# ---------------------------------------------------------------- 合并去重
+def dedup_uris(uris: list[str]) -> list[str]:
+    """两级去重: ① 整串完全相同 ② 同协议+server+port+凭据 (同一账号重复发布视为同一节点)。
+
+    不按 host:port 去重 — 同一机场多个账号共用入口地址, 各自凭据不同, 都是有效节点。
+    """
+    seen, result = set(), []
+    seen_ep = set()
+    for u in uris:
+        u = u.strip()
+        if not u or u.lower() in seen:
+            continue
+        ep = _endpoint_key(u)
+        seen.add(u.lower())
+        if ep and ep in seen_ep:
+            continue
+        if ep:
+            seen_ep.add(ep)
+        result.append(u)
+    return result
+
+
+def _endpoint_key(uri: str) -> str | None:
+    """提取 (协议, host, port, 凭据) 作为去重键; 解析不出凭据时退化为 (协议, host, port)。"""
+    scheme = uri.split("://", 1)[0].lower()
+    body = uri.split("://", 1)[1]
+    cred = ""
+    if scheme == "vmess":  # base64 JSON
+        dec = b64_decode(body)
+        if dec:
+            try:
+                j = json.loads(dec)
+                return f"vmess|{j.get('add')}|{j.get('port')}|{j.get('id')}"
+            except Exception:
+                return None
+        return None
+    if scheme == "ssr":  # base64: host:port:proto:method:b64pass/?params
+        dec = b64_decode(body)
+        if dec and ":" in dec:
+            head = dec.split("/?", 1)[0].split(":")
+            if len(head) >= 6:
+                return f"ssr|{head[0]}|{head[1]}|{head[5]}"
+        return None
+    # 其余协议: credential@host:port (ss 老格式整串 base64, wireguard userinfo=私钥)
+    userinfo, _, rest = body.partition("@")
+    if rest:
+        cred = userinfo
+        hostpart = rest
+    else:  # 无 @ → 尝试整段 base64 (ss 老格式)
+        dec = b64_decode(body)
+        if dec:
+            userinfo, _, rest = dec.partition("@")
+            cred, hostpart = userinfo, rest
+        else:
+            hostpart = body
+    m = re.match(r"\[?([0-9A-Za-z\.\-_:]+?)\]?:(\d+)", hostpart)
+    if m:
+        host = m.group(1).strip(".")
+        return f"{scheme}|{host}|{m.group(2)}|{cred}" if cred else f"{scheme}|{host}|{m.group(2)}"
+    return None
+
+
+def merge_clash(proxies: list[dict]) -> tuple[list[dict], list[str]]:
+    """Clash 节点合并去重 (type+server+port+凭据), 名字冲突加后缀。返回 (节点列表, 节点名列表)。"""
+    seen, names = set(), set()
+    result = []
+    for p in proxies:
+        try:
+            cred = p.get("uuid") or p.get("password") or p.get("username") or ""
+            key = (str(p.get("type")), str(p.get("server")), int(p.get("port")), str(cred))
+        except Exception:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        name = str(p.get("name") or f"{key[1]}:{key[2]}")
+        base, i = name, 2
+        while name in names:
+            name = f"{base} #{i}"
+            i += 1
+        names.add(name)
+        p = dict(p)
+        p["name"] = name
+        result.append(p)
+    return result, list(names)
+
+
+def merge_singbox(outs: list[dict]) -> tuple[list[dict], list[str]]:
+    """Sing-Box outbound 合并去重 (type+server+port+凭据)。"""
+    seen, tags = set(), set()
+    result = []
+    for o in outs:
+        server = str(o.get("server") or o.get("server_address") or "")
+        port = str(o.get("server_port") or o.get("server_ports") or "")
+        cred = str(o.get("uuid") or o.get("password") or o.get("private_key") or "")
+        key = (str(o.get("type")), server, port, cred)
+        if not server or key in seen:
+            continue
+        seen.add(key)
+        tag = str(o.get("tag"))
+        base, i = tag, 2
+        while tag in tags:
+            tag = f"{base} #{i}"
+            i += 1
+        tags.add(tag)
+        o = dict(o)
+        o["tag"] = tag
+        result.append(o)
+    return result, list(tags)
+
+
+# ---------------------------------------------------------------- 输出
+def build_clash_config(proxies: list[dict], names: list[str]) -> dict:
+    auto = names[:200]
+    return {
+        "mixed-port": 7890,
+        "allow-lan": False,
+        "mode": "rule",
+        "log-level": "info",
+        "proxies": proxies,
+        "proxy-groups": [
+            {"name": "PROXY", "type": "select", "proxies": ["AUTO"] + auto},
+            {"name": "AUTO", "type": "url-test", "proxies": auto,
+             "url": "http://www.gstatic.com/generate_204", "interval": 600},
+        ],
+        "rules": ["MATCH,PROXY"],
+    }
+
+
+def build_singbox_config(outs: list[dict], tags: list[str]) -> dict:
+    auto = tags[:200]
+    return {
+        "outbounds": [
+            {"type": "selector", "tag": "PROXY", "outbounds": ["AUTO"] + auto},
+            {"type": "urltest", "tag": "AUTO", "outbounds": auto,
+             "url": "http://www.gstatic.com/generate_204", "interval": 600},
+        ] + outs,
+        "route": {"rules": [{"action": "route", "outbound": "PROXY"}], "final": "PROXY"},
+    }
+
+
+def write_outputs(outdir: Path, uris: list[str], clash_proxies: list[dict],
+                  clash_names: list[str], sb_outs: list[dict], sb_tags: list[str], stats: dict) -> None:
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    (outdir / "nodes.txt").write_text("\n".join(uris) + "\n", encoding="utf-8")
+    b64 = base64.b64encode("\n".join(uris).encode()).decode()
+    (outdir / "sub_base64.txt").write_text(b64 + "\n", encoding="utf-8")
+
+    if clash_proxies:
+        cfg = build_clash_config(clash_proxies, clash_names)
+        (outdir / "clash.yaml").write_text(
+            yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
+    if sb_outs:
+        (outdir / "singbox.json").write_text(
+            json.dumps(build_singbox_config(sb_outs, sb_tags), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    report = {
+        "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "total_uris": len(uris),
+        "clash_nodes": len(clash_proxies),
+        "singbox_outbounds": len(sb_outs),
+        "sources": {k: {kk: len(vv) if isinstance(vv, list) else vv for kk, vv in v.items()}
+                    for k, v in stats.items()},
+    }
+    (outdir / "report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"输出完成 → {outdir}/nodes.txt({len(uris)}) clash.yaml({len(clash_proxies)}) "
+        f"singbox.json({len(sb_outs)}) report.json")
+
+
+# ---------------------------------------------------------------- 主流程
+def main() -> int:
+    ap = argparse.ArgumentParser(description="免费节点自动抓取")
+    ap.add_argument("--days", type=int, default=5, help="论坛文章回溯天数 (默认5)")
+    ap.add_argument("--max-articles", type=int, default=2, help="每日节点帖最多抓几篇 (默认2)")
+    ap.add_argument("--outdir", default="output", help="输出目录")
+    args = ap.parse_args()
+
+    session = requests.Session()
+    stats = {
+        "apis_github": fetch_source_apis(session),
+        "freeclashnode": fetch_source_fcn(session, args.max_articles, args.days),
+    }
+
+    all_uris = stats["apis_github"]["uris"] + stats["freeclashnode"]["uris"]
+    all_clash = stats["apis_github"]["clash"] + stats["freeclashnode"]["clash"]
+    all_sb = stats["apis_github"]["singbox"] + stats["freeclashnode"]["singbox"]
+
+    uris = dedup_uris(all_uris)
+    clash_proxies, clash_names = merge_clash(all_clash)
+    sb_outs, sb_tags = merge_singbox(all_sb)
+
+    write_outputs(Path(args.outdir), uris, clash_proxies, clash_names, sb_outs, sb_tags, stats)
+
+    if not uris and not clash_proxies and not sb_outs:
+        log("!! 所有源均未获取到节点 — 以退出码 1 结束 (便于 CI 报警)")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
