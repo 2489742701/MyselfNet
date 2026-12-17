@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "30 0,12 * * *"
   workflow_dispatch: {}   # 支持在 Actions 页面手动触发
+# re-register
 
 permissions:
   contents: write         # 允许 GITHUB_TOKEN 推送提交
