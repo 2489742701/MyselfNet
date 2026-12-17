@@ -159,8 +159,8 @@ class App(tk.Tk):
         self._btn(bar, "用浏览器打开", self.on_open_url, ACCENT).pack(side="left")
 
         # 应用卡片区 (像手机桌面)
-        tk.Label(f, text="外网应用（点一下，只让这个应用走代理）", font=FONT_B, bg=PANEL,
-                 fg=FG).pack(anchor="w", padx=16, pady=(4, 6))
+        tk.Label(f, text="外网应用（点一下，只让这个应用走代理；浏览器用你原来的配置，启动前会自动关闭已开的浏览器）",
+                 font=FONT_S, bg=PANEL, fg=MUTED).pack(anchor="w", padx=16, pady=(4, 6))
         self.app_grid = tk.Frame(f, bg=PANEL)
         self.app_grid.pack(fill="x", padx=16)
         self._render_apps()
@@ -571,11 +571,15 @@ class App(tk.Tk):
         if not core_running():
             self._q.put(("msg", "请先点「启动代理」，再启动应用"))
             return
-        try:
-            smart_tools.launch_app(app, MIXED_PORT, url)
-            self._q.put(("log", f"✓ 启动 {app['name']} (走代理)"))
-        except Exception as e:
-            self._q.put(("log", f"启动失败: {e}"))
+
+        def work():
+            try:
+                smart_tools.launch_app(app, MIXED_PORT, url)
+                mode = "独立配置" if app.get("isolated") else "系统原配置"
+                self._q.put(("log", f"✓ 启动 {app['name']} ({mode}, 走代理)"))
+            except Exception as e:
+                self._q.put(("msg", str(e)))
+        threading.Thread(target=work, daemon=True).start()
 
     def on_add_app(self):
         path = filedialog.askopenfilename(title="选择程序 (exe)", filetypes=[("程序", "*.exe"), ("所有文件", "*.*")])

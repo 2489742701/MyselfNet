@@ -72,10 +72,11 @@ def default_apps() -> list[dict]:
         local + r"\Google\Chrome\Application\chrome.exe",
     )
     apps = [
-        {"name": "Edge (独立配置)", "exe": edge or "", "args": [], "browser": True,
-         "home": "https://www.google.com"},
-        {"name": "Chrome (独立配置)", "exe": chrome or "", "args": [], "browser": True,
-         "home": "https://www.google.com"},
+        # 默认用系统原有浏览器配置 (和平时一样, 不隔离)
+        {"name": "Edge", "exe": edge or "", "args": [], "browser": True,
+         "isolated": False, "home": "https://www.google.com"},
+        {"name": "Chrome", "exe": chrome or "", "args": [], "browser": True,
+         "isolated": False, "home": "https://www.google.com"},
     ]
     return [a for a in apps if a["exe"]]
 
@@ -120,17 +121,60 @@ def remove_app(exe: str) -> None:
     save_apps(apps)
 
 
+def _proc_running(exe: str) -> bool:
+    name = Path(exe).name.lower()
+    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}"],
+                         capture_output=True, text=True)
+    return name in (out.stdout or "").lower()
+
+
+def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
+    """关闭该浏览器的全部进程 (含后台 startup boost), 否则新代理参数会被已有实例忽略。
+
+    先尝试正常关闭 (保留会话), 超时才强制结束。标签页可通过 Edge/Chrome 的
+    "恢复" 按钮 或 Ctrl+Shift+T 找回。
+    """
+    name = Path(exe).name
+    if not _proc_running(exe):
+        return True
+    try:
+        subprocess.run(["taskkill", "/IM", name], capture_output=True)
+    except Exception:
+        pass
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not _proc_running(exe):
+            return True
+        time.sleep(0.4)
+    try:
+        subprocess.run(["taskkill", "/IM", name, "/F"], capture_output=True)
+        time.sleep(1.0)
+    except Exception:
+        pass
+    return not _proc_running(exe)
+
+
 def launch_app(app: dict, port: int = MIXED_PORT, url: str | None = None) -> subprocess.Popen:
-    """启动应用并让它走本地代理。浏览器加独立配置目录, 确保代理参数生效。"""
+    """启动应用并让它走本地代理。
+
+    浏览器默认使用**系统原有配置** (书签/登录/扩展不变, 与平时一样), 只附加
+    --proxy-server 参数; 仅当 app 里显式设 isolated=True 时才用独立配置目录。
+    注意: 默认配置启动前必须先关闭正在运行的浏览器实例 (否则参数被忽略)。
+    非浏览器应用只注入代理环境变量, 不做任何隔离。
+    """
     exe = app.get("exe", "")
     if not exe or not Path(exe).exists():
         raise FileNotFoundError(f"找不到程序: {exe}")
     args = list(app.get("args") or [])
     if app.get("browser"):
-        profile = RUNTIME / ("browser_profile_" + Path(exe).stem)
-        profile.mkdir(parents=True, exist_ok=True)
-        args += [f"--proxy-server={_proxy_url(port)}", f"--user-data-dir={profile}",
-                 "--no-first-run", "--no-default-browser-check"]
+        args.append(f"--proxy-server={_proxy_url(port)}")
+        if app.get("isolated"):
+            profile = RUNTIME / ("browser_profile_" + Path(exe).stem)
+            profile.mkdir(parents=True, exist_ok=True)
+            args += [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"]
+        else:
+            if not close_running_browser(exe):
+                raise RuntimeError("浏览器正在运行且无法自动关闭, 请手动关闭后重试")
         target = url or app.get("home") or "https://www.google.com"
         args.append(target)
     elif url:
