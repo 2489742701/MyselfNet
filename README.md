@@ -119,3 +119,11 @@ python uri_to_clash.py --in output/nodes.txt --out runtime/uri_proxies.json
 ## 免责声明
 
 所有节点均来自公开互联网分享，仅供学习测试与临时使用，请勿用于非法用途；免费节点不稳定且存在隐私风险，重要流量请使用付费服务。
+
+## 项目主页 (GitHub Pages)
+
+- 介绍页: https://windoworld.localhost.cc/ (自定义域名, 绑定 GitHub Pages)
+- 获取页: https://windoworld.localhost.cc/download.html
+- 备用地址: https://2489742701.github.io/MyselfNet/
+
+自定义域名 windoworld.localhost.cc 由 localhost.cc 免费二级域名提供, DNS 为 CNAME -> 2489742701.github.io。
