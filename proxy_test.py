@@ -33,7 +33,7 @@ from proxy_common import (
     BEST_FILE, GOOGLE_TEST_URL, GITHUB_TEST_URL, MIXED_PORT, RESULT_FILE,
     SITE_TAGS_FILE, SPEEDTEST_PORT, SPEED_TEST_URL, TEST_SITES,
     delay_test, load_proxies, load_state, log, save_state, set_group, start_core,
-    write_config,
+    stop_core, write_config,
 )
 
 try:
@@ -134,6 +134,8 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=5000, help="单节点延迟超时 ms (默认5000)")
     ap.add_argument("--top", type=int, default=8, help="下载测速的候选数 (默认8)")
     ap.add_argument("--no-speed", action="store_true", help="只测延迟, 不做下载测速")
+    ap.add_argument("--alive-only", action="store_true",
+                    help="CI 存活检查模式: 只测双站延迟并提交 alive_nodes.json, 不做下载测速/不选线")
     args = ap.parse_args()
 
     proxies = load_proxies()
@@ -160,6 +162,14 @@ def main() -> int:
         f"总计 {len(names)}  用时 {time.time() - t0:.0f}s")
     if not any(r["ok"] for r in results):
         log("!! 所有节点均不可用 (可能本机网络受限或节点已失效)")
+        if args.alive_only:
+            # CI 模式也要输出空表, 让流程可提交可见结果
+            alive = {"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "runner": "github-actions",
+                     "total": len(names), "google_ok": 0, "github_ok": 0, "both_ok": 0, "alive": []}
+            Path("output/alive_nodes.json").write_text(
+                json.dumps(alive, ensure_ascii=False, indent=1), encoding="utf-8")
+            stop_core()
+            return 1
         RESULT_FILE.write_text(json.dumps({"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                                            "total": len(names), "ok": 0, "results": results},
                                           ensure_ascii=False, indent=2), encoding="utf-8")
@@ -177,6 +187,25 @@ def main() -> int:
     }
     SITE_TAGS_FILE.write_text(json.dumps(tags_summary, ensure_ascii=False, indent=1), encoding="utf-8")
     log(f"站点标签已保存: {SITE_TAGS_FILE}")
+
+    if args.alive_only:
+        # CI 存活检查模式: 输出精简的存活节点表 (供本地精测), 结束
+        alive = {
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "runner": "github-actions",
+            "total": len(names),
+            "google_ok": ok_g,
+            "github_ok": ok_h,
+            "both_ok": ok_both,
+            "alive": [{"name": r["name"], "tags": r["tags"],
+                       "delay_G": r["delay_G"], "delay_H": r["delay_H"]}
+                      for r in results if r["ok"]],
+        }
+        Path("output/alive_nodes.json").write_text(
+            json.dumps(alive, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"存活节点表已输出: output/alive_nodes.json ({len(alive['alive'])} 个)")
+        stop_core()
+        return 0
 
     top = [r for r in results if r["ok"]][: args.top]
     if not args.no_speed:

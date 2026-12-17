@@ -1,12 +1,11 @@
 name: Fetch Free Nodes
 
-# 定时抓取免费节点并自动提交到仓库
+# 定时抓取免费节点并自动提交到仓库; 随后在 GitHub runner 上做节点存活测速
 # cron 为 UTC 时间: 00:30 / 12:30 = 北京时间 08:30 / 20:30 (节点站每日更新, 一天两次足够)
 on:
   schedule:
     - cron: "30 0,12 * * *"
   workflow_dispatch: {}   # 支持在 Actions 页面手动触发
-# re-register
 
 permissions:
   contents: write         # 允许 GITHUB_TOKEN 推送提交
@@ -42,4 +41,40 @@ jobs:
             git push
           else
             echo "节点无变化, 跳过提交"
+          fi
+
+  alive-test:
+    # 在 GitHub runner (微软数据中心, 国际网络无墙) 上对全部节点做
+    # Google / GitHub 双站点延迟测试, 输出存活节点表 output/alive_nodes.json
+    # 说明: runner 测的是"节点本身活不活", 不含 GFW 段, 与本地真实排名会不同;
+    #       本地拿到这份名单后再用 proxy_test.py 精测排序。
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master        # fetch 任务可能刚推了新节点, 拉最新
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run alive test on all nodes
+        run: python proxy_test.py --alive-only --workers 48 --timeout 5000
+
+      - name: Commit alive results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin master || true
+          if [ -n "$(git status --porcelain)" ]; then
+            git add output/alive_nodes.json
+            git commit -m "auto: 节点存活测速 $(date -u '+%Y-%m-%d %H:%M UTC')"
+            git push
+          else
+            echo "存活表无变化, 跳过提交"
           fi

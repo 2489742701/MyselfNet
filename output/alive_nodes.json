@@ -1,0 +1,18 @@
+{
+ "updated_at": "2026-12-18 03:21:20",
+ "runner": "github-actions",
+ "total": 300,
+ "google_ok": 0,
+ "github_ok": 1,
+ "both_ok": 0,
+ "alive": [
+  {
+   "name": "🇹🇭TH_1|299KB/s|K001-260618 [c6bc9706b37b]",
+   "tags": [
+    "H"
+   ],
+   "delay_G": null,
+   "delay_H": 1679
+  }
+ ]
+}

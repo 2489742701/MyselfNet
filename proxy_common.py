@@ -35,7 +35,9 @@ except Exception:
     pass
 
 ROOT = Path(__file__).resolve().parent
-CORE_EXE = ROOT / "core" / "mihomo.exe"
+_IS_WIN = sys.platform == "win32"
+CORE_NAME = "mihomo.exe" if _IS_WIN else "mihomo"
+CORE_EXE = ROOT / "core" / CORE_NAME
 RUNTIME = ROOT / "runtime"
 CONFIG_FILE = RUNTIME / "config.yaml"
 STATE_FILE = RUNTIME / "state.json"
@@ -120,30 +122,43 @@ def core_available() -> bool:
 
 
 def ensure_core() -> bool:
-    """确保 mihomo 存在; 缺失时从镜像下载 (国内直连 GitHub 不稳定)。"""
+    """确保 mihomo 存在 (Windows/Linux); 缺失时从镜像下载。"""
     if core_available():
         return True
     RUNTIME.mkdir(parents=True, exist_ok=True)
     CORE_EXE.parent.mkdir(parents=True, exist_ok=True)
-    asset = f"mihomo-windows-amd64-{CORE_VERSION}.zip"
+    if _IS_WIN:
+        asset = f"mihomo-windows-amd64-{CORE_VERSION}.zip"
+    else:
+        asset = f"mihomo-linux-amd64-{CORE_VERSION}.gz"
+    import gzip as _gzip
     for base in CORE_MIRRORS:
         url = f"{base}/MetaCubeX/mihomo/releases/download/{CORE_VERSION}/{asset}"
         try:
             log(f"下载代理核心: {url}")
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=120)
-            if r.status_code != 200 or r.content[:2] != b"PK":
-                log(f"  HTTP {r.status_code} 内容不是 zip, 跳过")
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=180)
+            if r.status_code != 200:
+                log(f"  HTTP {r.status_code}, 跳过")
                 continue
-            with zipfile.ZipFile(BytesIO(r.content)) as z:
-                exe = next((n for n in z.namelist() if n.lower().endswith(".exe")), None)
-                if not exe:
+            if asset.endswith(".zip"):
+                if r.content[:2] != b"PK":
                     continue
-                CORE_EXE.write_bytes(z.read(exe))
+                with zipfile.ZipFile(BytesIO(r.content)) as z:
+                    exe = next((n for n in z.namelist() if n.lower().endswith(".exe")), None)
+                    if not exe:
+                        continue
+                    CORE_EXE.write_bytes(z.read(exe))
+            else:
+                if r.content[:2] != b"\x1f\x8b":
+                    continue
+                CORE_EXE.write_bytes(_gzip.decompress(r.content))
+            if not _IS_WIN:
+                CORE_EXE.chmod(0o755)
             log(f"核心已就绪: {CORE_EXE}")
             return True
         except Exception as e:
             log(f"  失败: {type(e).__name__}: {e}")
-    log("!! 核心下载失败, 请手动下载 mihomo 放到 core/mihomo.exe")
+    log("!! 核心下载失败, 请手动下载 mihomo 放到 core/ 目录")
     return False
 
 
@@ -409,18 +424,16 @@ def start_core() -> bool:
 
 
 def stop_core() -> bool:
-    """停止 mihomo (只结束本工具启动的那个, 按进程名匹配且命令行含本目录)。"""
+    """停止 mihomo。Windows: 按命令行匹配本工具启动的实例; 其它: pkill -f 配置路径。"""
     if not core_running():
         return True
-    try:
-        r = api_get("/configs", timeout=2)
-        # 无关闭 API, 按命令行定位进程
-    except Exception:
-        pass
-    ps = (f"Get-CimInstance Win32_Process -Filter \"Name='mihomo.exe'\" | "
-          f"Where-Object {{ $_.CommandLine -like '*{str(RUNTIME).replace(chr(39), chr(39)*2)}*' }} | "
-          f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}")
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+    if _IS_WIN:
+        ps = (f"Get-CimInstance Win32_Process -Filter \"Name='mihomo.exe'\" | "
+              f"Where-Object {{ $_.CommandLine -like '*{str(RUNTIME).replace(chr(39), chr(39)*2)}*' }} | "
+              f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+    else:
+        subprocess.run(["pkill", "-f", str(CONFIG_FILE)], capture_output=True)
     for _ in range(30):
         if not core_running():
             log("代理核心已停止")
