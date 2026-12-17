@@ -288,28 +288,47 @@ class App(tk.Tk):
             names = [p["name"] for p in load_proxies()]
         except Exception:
             names = []
-        ok_names = set()
+        prefix = ""
+        ranked = names
         if not self.var_all.get():
             try:
                 data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-                ok_names = {r["name"] for r in data.get("results", []) if r.get("ok")}
-                # 按延迟/速度排序展示
-                ranked = sorted([r for r in data.get("results", []) if r.get("ok")],
-                                key=lambda r: (-(r.get("mbps") or 0), r.get("delay") or 10**9))
-                names = [r["name"] for r in ranked] or names
+                # 按双站可用 + 延迟排序展示
+                def rkey(r):
+                    if r.get("delay_G") and r.get("delay_H"):
+                        return (0, min(r["delay_G"], r["delay_H"]))
+                    if r.get("delay_G"):
+                        return (1, r["delay_G"])
+                    if r.get("delay_H"):
+                        return (2, r["delay_H"])
+                    return (3, 10**9)
+                okrows = [r for r in data.get("results", []) if r.get("ok")]
+                ranked = [r["name"] for r in sorted(okrows, key=rkey)] or names
+                # 前缀加站点标签: [GH] / [G] / [H]
+                def tagpfx(n):
+                    row = next((r for r in okrows if r["name"] == n), None)
+                    if not row:
+                        return n
+                    return "[" + "/".join(row.get("tags") or []) + "] " + n
+                prefix = "tagged"
+                ranked = [tagpfx(n) for n in ranked]
             except Exception:
                 pass
         if q:
-            names = [n for n in names if q in n.lower()]
+            ranked = [n for n in ranked if q in n.lower()]
         self.lst_nodes.delete(0, "end")
-        for n in names[:2000]:
+        for n in ranked[:2000]:
             self.lst_nodes.insert("end", n)
 
     def on_use_node(self):
         sel = self.lst_nodes.curselection()
         if not sel:
             return
-        name = self.lst_nodes.get(sel[0])
+        display = self.lst_nodes.get(sel[0])
+        # 带标签前缀 "[GH] name" → 去掉前缀取真实节点名
+        name = display
+        if display.startswith("[") and "] " in display:
+            name = display.split("] ", 1)[1]
         self._selected_node = name
         self.lbl_sel.config(text=name)
 
@@ -391,16 +410,21 @@ class App(tk.Tk):
         self.btn_global.config(text="🌐 全局代理: 开" if global_on else "🌐 全局代理: 关",
                                bg=ORANGE if global_on else PANEL2)
         best = st.get("best") or "—"
-        self.lbl_route.config(text=f"当前线路: {best}")
+        tags = st.get("best_tags") or []
+        tag_txt = f" [{'/'.join(tags)}]" if tags else ""
+        self.lbl_route.config(text=f"当前线路: {best}{tag_txt}")
         parts = []
-        if st.get("best_delay"):
-            parts.append(f"延迟 {st['best_delay']} ms")
+        dg, dh = st.get("best_delay_G"), st.get("best_delay_H")
+        if dg:
+            parts.append(f"谷歌 {dg}ms")
+        if dh:
+            parts.append(f"GitHub {dh}ms")
         if st.get("best_mbps"):
-            parts.append(f"速度 {st['best_mbps']} Mbps")
+            parts.append(f"{st['best_mbps']} Mbps")
         if st.get("tested_at"):
-            parts.append(f"测速于 {st['tested_at']}")
-        if st.get("ok_count"):
-            parts.append(f"可用 {st['ok_count']}/{st.get('total', '?')}")
+            parts.append(f"测于 {st['tested_at']}")
+        if st.get("ok_g") is not None:
+            parts.append(f"谷歌通 {st.get('ok_g', 0)}  GitHub通 {st.get('ok_h', 0)}  双通 {st.get('ok_both', 0)}/{st.get('total', '?')}")
         self.lbl_stats.config(text="  ·  ".join(parts) or "尚未测速")
         if running:
             def ping():
@@ -439,8 +463,36 @@ class App(tk.Tk):
                 return
             set_group("BEST", best)
             set_group("PROXY", "BEST")
+            # 双站点校验; 当前线路不通时自动换下一条可用线路
+            from proxy_common import check_github_via_proxy
+            ok_g = check_google_via_proxy(MIXED_PORT)
+            ok_h = check_github_via_proxy(MIXED_PORT)
+            if not (ok_g and ok_h):
+                self._q.put(("log", f"当前线路 Google={'✓' if ok_g else '✗'} GitHub={'✓' if ok_h else '✗'}, 自动切换可用线路…"))
+                okrows = []
+                try:
+                    data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+                    okrows = [r for r in data.get("results", []) if r.get("ok")]
+                except Exception:
+                    pass
+                for r in okrows[:8]:
+                    if r["name"] not in names:
+                        continue
+                    set_group("BEST", r["name"])
+                    time.sleep(0.4)
+                    ok_g = check_google_via_proxy(MIXED_PORT)
+                    ok_h = check_github_via_proxy(MIXED_PORT)
+                    if ok_g and ok_h:
+                        best = r["name"]
+                        st = load_state()
+                        st["best"] = best
+                        st["best_tags"] = r.get("tags") or []
+                        save_state(st)
+                        break
+            ok_g = check_google_via_proxy(MIXED_PORT)
+            ok_h = check_github_via_proxy(MIXED_PORT)
             self._q.put(("log", f"✓ 代理已启动 127.0.0.1:{MIXED_PORT} (系统代理未改动)"))
-            self._q.put(("log", f"  线路: {best}"))
+            self._q.put(("log", f"  线路: {best}  Google={'✓' if ok_g else '✗'} GitHub={'✓' if ok_h else '✗'}"))
         self._run_bg(work)
 
     def on_toggle_global(self):

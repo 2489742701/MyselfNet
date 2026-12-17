@@ -41,6 +41,7 @@ CONFIG_FILE = RUNTIME / "config.yaml"
 STATE_FILE = RUNTIME / "state.json"
 CORE_LOG = RUNTIME / "core.log"
 RESULT_FILE = RUNTIME / "speedtest_results.json"
+SITE_TAGS_FILE = RUNTIME / "site_tags.json"
 BEST_FILE = RUNTIME / "best.json"
 NODES_FILE = ROOT / "output" / "nodes.txt"
 CLASH_FILE = ROOT / "output" / "clash.yaml"
@@ -57,6 +58,9 @@ CORE_MIRRORS = [
     "https://github.com",
 ]
 GOOGLE_TEST_URL = "https://www.google.com/generate_204"
+GITHUB_TEST_URL = "https://api.github.com/rate_limit"
+# 站点标签: G=Google, H=GitHub
+TEST_SITES = {"G": GOOGLE_TEST_URL, "H": GITHUB_TEST_URL}
 SPEED_TEST_URL = "https://dl.google.com/go/go1.23.0.windows-amd64.zip"
 
 
@@ -561,5 +565,16 @@ def check_google_via_proxy(port: int = MIXED_PORT, timeout: float = 8) -> bool:
                          proxies={"http": f"http://127.0.0.1:{port}",
                                   "https": f"http://127.0.0.1:{port}"})
         return r.status_code in (200, 204)
+    except Exception:
+        return False
+
+
+def check_github_via_proxy(port: int = MIXED_PORT, timeout: float = 8) -> bool:
+    """经本地代理访问 GitHub API, 校验线路对 GitHub 可用。"""
+    try:
+        r = requests.get(GITHUB_TEST_URL, timeout=timeout,
+                         proxies={"http": f"http://127.0.0.1:{port}",
+                                  "https": f"http://127.0.0.1:{port}"})
+        return r.status_code == 200
     except Exception:
         return False
