@@ -102,6 +102,10 @@ jobs:
           python android_setup.py --gen
           # 同时发布到 GitHub Pages, 手机不挂代理也能直连拉取
           cp output/sfa_subscription.json docs/sfa_subscription.json
+          cp output/clash.yaml docs/clash.yaml
+          cp output/singbox.json docs/singbox.json
+          cp output/nodes.txt docs/nodes.txt
+          [ -f output/alive_nodes.json ] && cp output/alive_nodes.json docs/alive_nodes.json || true
           python - <<'PY'
           import base64, pathlib
           p = pathlib.Path('output/nodes.txt')
@@ -118,7 +122,8 @@ jobs:
           git pull --rebase origin master || true
           if [ -n "$(git status --porcelain)" ]; then
             git add output/sfa_subscription.json output/sfa_subscription_meta.json \
-                    docs/sfa_subscription.json docs/sub_base64.txt
+                    docs/sfa_subscription.json docs/sub_base64.txt docs/clash.yaml \
+                    docs/singbox.json docs/nodes.txt docs/alive_nodes.json
             git commit -m "auto: 更新安卓订阅 $(date -u '+%Y-%m-%d %H:%M UTC')"
             git push
           else
