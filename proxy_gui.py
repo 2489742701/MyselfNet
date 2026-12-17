@@ -107,8 +107,16 @@ class App(tk.Tk):
         self.btn_global.pack(side="left", padx=8)
         self.btn_test = self._btn(btns, "⚡ 测速选最优", self.on_test, PANEL2)
         self.btn_test.pack(side="left")
+        self.btn_fetch = self._btn(btns, "⬇ 抓取节点", self.on_fetch, PANEL2)
+        self.btn_fetch.pack(side="left", padx=8)
         self.btn_off = self._btn(btns, "■ 关闭代理", self.on_off, PANEL2)
         self.btn_off.pack(side="left", padx=8)
+
+        # 测速进度条 (无阻塞后台运行)
+        self.test_bar = ttk.Progressbar(self, mode="determinate", maximum=100)
+        self.test_bar.pack(fill="x", padx=18, pady=(0, 2))
+        self.lbl_test = tk.Label(self, text="", font=FONT_S, bg=BG, fg=MUTED, anchor="w")
+        self.lbl_test.pack(fill="x", padx=18, pady=(0, 4))
 
         # 标签页
         style = ttk.Style(self)
@@ -384,6 +392,10 @@ class App(tk.Tk):
                 elif kind == "dl_done":
                     self.lbl_dl.config(text=payload)
                     self.dl_bar["value"] = 100
+                elif kind == "testprog":
+                    pct, txt = payload
+                    self.test_bar["value"] = pct
+                    self.lbl_test.config(text=txt)
                 elif kind == "msg":
                     messagebox.showinfo("提示", payload)
                 elif kind == "google":
@@ -397,8 +409,14 @@ class App(tk.Tk):
     def _set_busy(self, busy: bool):
         self._busy = busy
         state = "disabled" if busy else "normal"
-        for b in (self.btn_start, self.btn_test, self.btn_off):
+        for b in (self.btn_start, self.btn_test, self.btn_off, self.btn_fetch):
             b.configure(state=state)
+        # 测速运行中保持「关闭代理」可用作紧急停止, 并把测速按钮变成取消入口
+        if busy and getattr(self, "_test_running", False):
+            self.btn_off.configure(state="normal")
+            self.btn_test.config(text="✕ 取消测速", command=self.on_cancel_test)
+        elif not getattr(self, "_test_running", False):
+            self.btn_test.config(text="⚡ 测速选最优", command=self.on_test)
 
     def refresh_status(self):
         running = core_running()
@@ -530,19 +548,78 @@ class App(tk.Tk):
         self._q.put(("log", "✓ 全局代理已开启 (原设置已备份)"))
 
     def on_test(self):
+        """后台全量测速: 不阻塞界面, 可随时取消; 并发拉高提速。"""
+        if getattr(self, "_test_running", False):
+            return
+        self._test_running = True
+        self._test_cancel = threading.Event()
+
+        def prog(done, total, alive):
+            pct = done / max(total, 1) * 100
+            self._q.put(("testprog", (pct, f"测速中 {done}/{total} 任务  已存活 {alive} 个节点")))
+
+        def log_fn(msg):
+            self._q.put(("log", msg))
+
         def work():
-            self._q.put(("log", "开始测速，请稍候…"))
-            proc = subprocess.Popen([sys.executable, str(ROOT / "proxy_test.py"), "--workers", "24"],
-                                    cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, encoding="utf-8", errors="replace",
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self._procs.append(proc)
-            for line in proc.stdout:
-                self._q.put(("log", line))
-            proc.wait()
-            self._q.put(("log", "测速结束"))
-            self._q.put(("apps", None))
-        self._run_bg(work)
+            try:
+                from proxy_test import run_test
+                res = run_test(limit=0, workers=64, timeout_ms=5000, top=10,
+                               do_speed=True, alive_only=False,
+                               progress=prog, cancel=self._test_cancel, log_fn=log_fn)
+                if res["ok"]:
+                    s = res["summary"]
+                    self._q.put(("log", f"✓ 测速完成: 最优 {s.get('best', '')[:44]}  "
+                                        f"谷歌通 {s['google_ok']}  GitHub通 {s['github_ok']}  双通 {s['both_ok']}"))
+                else:
+                    self._q.put(("log", f"测速结束: {res.get('error') or '完成'}"))
+            except Exception as e:
+                self._q.put(("log", f"!! 测速异常: {type(e).__name__}: {e}"))
+            finally:
+                self._test_running = False
+                self._q.put(("testprog", (100 if not self._test_cancel.is_set() else 0,
+                                          "测速完成" if not self._test_cancel.is_set() else "已取消")))
+                self._q.put(("busy", False))
+                self._q.put(("status", None))
+                self._q.put(("apps", None))
+        self._set_busy(True)
+        self.btn_off.configure(state="normal")
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_cancel_test(self):
+        if getattr(self, "_test_cancel", None):
+            self._test_cancel.set()
+            self.lbl_test.config(text="正在取消…")
+
+    def on_fetch(self):
+        """后台抓取最新节点 (fetch_nodes.py), 完成后自动刷新列表。"""
+        if getattr(self, "_fetch_running", False):
+            return
+        self._fetch_running = True
+
+        def work():
+            try:
+                self._q.put(("log", "开始抓取节点…"))
+                proc = subprocess.Popen([sys.executable, str(ROOT / "fetch_nodes.py"),
+                                         "--days", "5", "--max-articles", "2"],
+                                        cwd=str(ROOT), stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True,
+                                        encoding="utf-8", errors="replace",
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                self._procs.append(proc)
+                for line in proc.stdout:
+                    self._q.put(("log", line))
+                proc.wait()
+                self._q.put(("log", "抓取结束"))
+                self._q.put(("apps", None))
+            except Exception as e:
+                self._q.put(("log", f"!! 抓取异常: {type(e).__name__}: {e}"))
+            finally:
+                self._fetch_running = False
+                self._q.put(("busy", False))
+                self._q.put(("status", None))
+        self._set_busy(True)
+        threading.Thread(target=work, daemon=True).start()
 
     def on_off(self):
         def work():

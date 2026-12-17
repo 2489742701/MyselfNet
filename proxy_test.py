@@ -42,16 +42,23 @@ except Exception:
     pass
 
 
-def test_delay_batch(names: list[str], workers: int, timeout_ms: int) -> list[dict]:
-    """并发测双站点延迟, 返回 [{name, delay_G, delay_H, ok, tags}]。"""
+def test_delay_batch(names: list[str], workers: int, timeout_ms: int,
+                     progress=None, cancel=None) -> list[dict]:
+    """并发测双站点延迟, 返回 [{name, delay_G, delay_H, ok, tags}]。
+
+    progress(done_jobs, total_jobs, alive) 用于无阻塞 UI 回调; cancel 是 threading.Event。
+    """
     results: dict[str, dict] = {n: {"name": n, "delay_G": None, "delay_H": None,
                                     "ok": False, "tags": []} for n in names}
     jobs = [(n, tag) for n in names for tag in TEST_SITES]
+    total = len(jobs)
     t0 = time.time()
     done = 0
 
     def one(job):
         name, tag = job
+        if cancel is not None and cancel.is_set():
+            return name, tag, None
         return name, tag, delay_test(name, TEST_SITES[tag], timeout_ms)
 
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
@@ -65,11 +72,14 @@ def test_delay_batch(names: list[str], workers: int, timeout_ms: int) -> list[di
                 r["ok"] = True
                 r["tags"].append(tag)
             done += 1
-            if done % 200 == 0 or done == len(jobs):
+            if progress:
+                alive = sum(1 for x in results.values() if x["ok"])
+                progress(done, total, alive)
+            elif done % 200 == 0 or done == total:
                 ok = sum(1 for r in results.values() if r["ok"])
-                log(f"  进度 {done}/{len(jobs)}  可用 {ok}  用时 {time.time() - t0:.0f}s")
-    out = list(results.values())
-    for r in out:
+                log(f"  进度 {done}/{total}  可用 {ok}  用时 {time.time() - t0:.0f}s")
+    results_list = list(results.values())
+    for r in results_list:
         r["tags"] = sorted(set(r["tags"]), reverse=True)  # G,H → ["G","H"]
     # 排序: 双站可用优先, 再按双站最优延迟
     def key(r):
@@ -80,8 +90,8 @@ def test_delay_batch(names: list[str], workers: int, timeout_ms: int) -> list[di
         if r["delay_H"]:
             return (2, r["delay_H"])
         return (3, 10**9)
-    out.sort(key=key)
-    return out
+    results_list.sort(key=key)
+    return results_list
 
 
 def measure_download(name: str, timeout: float = 10.0, max_bytes: int = 2 * 1024 * 1024,
@@ -127,34 +137,35 @@ def pick_best(results: list[dict]) -> dict | None:
     return ok[0]
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="代理线路自动测速并保留最优线路")
-    ap.add_argument("--limit", type=int, default=0, help="只测前 N 个节点 (默认全部)")
-    ap.add_argument("--workers", type=int, default=16, help="并发数 (默认16)")
-    ap.add_argument("--timeout", type=int, default=5000, help="单节点延迟超时 ms (默认5000)")
-    ap.add_argument("--top", type=int, default=8, help="下载测速的候选数 (默认8)")
-    ap.add_argument("--no-speed", action="store_true", help="只测延迟, 不做下载测速")
-    ap.add_argument("--alive-only", action="store_true",
-                    help="CI 存活检查模式: 只测双站延迟并提交 alive_nodes.json, 不做下载测速/不选线")
-    args = ap.parse_args()
+def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
+             top: int = 8, do_speed: bool = True, alive_only: bool = False,
+             progress=None, cancel=None, log_fn=None) -> dict:
+    """一次完整的测速流程, 可从 GUI 调 (线程内)。
 
+    progress(done, total, alive) 阶段回调; log_fn(str) 替代内置 log。
+    返回 {"ok": bool, "summary": dict, "error": str|None}。
+    """
+    global log
+    if log_fn:
+        log = log_fn
     proxies = load_proxies()
     if not proxies:
-        log("!! 没有可用节点, 先运行 python fetch_nodes.py")
-        return 1
+        return {"ok": False, "summary": {}, "error": "没有可用节点, 先运行 python fetch_nodes.py"}
     names = [p["name"] for p in proxies]
-    if args.limit > 0:
-        names = names[:args.limit]
+    if limit > 0:
+        names = names[:limit]
     log(f"节点总数 {len(proxies)}, 本次测试 {len(names)} × 2 站点 (Google / GitHub)")
 
     state = load_state()
     write_config(proxies, state.get("best") if state.get("best") in [p["name"] for p in proxies] else None)
+    if cancel is not None and cancel.is_set():
+        return {"ok": False, "summary": {}, "error": "已取消"}
     if not start_core():
-        return 1
+        return {"ok": False, "summary": {}, "error": "核心启动失败"}
 
     t0 = time.time()
     log("== 阶段1: Google / GitHub 双站点延迟测试 ==")
-    results = test_delay_batch(names, args.workers, args.timeout)
+    results = test_delay_batch(names, workers, timeout_ms, progress=progress, cancel=cancel)
     ok_g = sum(1 for r in results if r["delay_G"])
     ok_h = sum(1 for r in results if r["delay_H"])
     ok_both = sum(1 for r in results if len(r["tags"]) == 2)
@@ -162,18 +173,17 @@ def main() -> int:
         f"总计 {len(names)}  用时 {time.time() - t0:.0f}s")
     if not any(r["ok"] for r in results):
         log("!! 所有节点均不可用 (可能本机网络受限或节点已失效)")
-        if args.alive_only:
-            # CI 模式也要输出空表, 让流程可提交可见结果
+        if alive_only:
             alive = {"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "runner": "github-actions",
                      "total": len(names), "google_ok": 0, "github_ok": 0, "both_ok": 0, "alive": []}
             Path("output/alive_nodes.json").write_text(
                 json.dumps(alive, ensure_ascii=False, indent=1), encoding="utf-8")
             stop_core()
-            return 1
+            return {"ok": False, "summary": alive, "error": "所有节点均不可用"}
         RESULT_FILE.write_text(json.dumps({"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                                            "total": len(names), "ok": 0, "results": results},
                                           ensure_ascii=False, indent=2), encoding="utf-8")
-        return 1
+        return {"ok": False, "summary": {"total": len(names)}, "error": "所有节点均不可用"}
 
     # 站点标签摘要 (保留缓存)
     tags_summary = {
@@ -188,8 +198,7 @@ def main() -> int:
     SITE_TAGS_FILE.write_text(json.dumps(tags_summary, ensure_ascii=False, indent=1), encoding="utf-8")
     log(f"站点标签已保存: {SITE_TAGS_FILE}")
 
-    if args.alive_only:
-        # CI 存活检查模式: 输出精简的存活节点表 (供本地精测), 结束
+    if alive_only:
         alive = {
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "runner": "github-actions",
@@ -205,27 +214,30 @@ def main() -> int:
             json.dumps(alive, ensure_ascii=False, indent=1), encoding="utf-8")
         log(f"存活节点表已输出: output/alive_nodes.json ({len(alive['alive'])} 个)")
         stop_core()
-        return 0
+        return {"ok": True, "summary": alive, "error": None}
 
-    top = [r for r in results if r["ok"]][: args.top]
-    if not args.no_speed:
-        log(f"== 阶段2: 下载速度实测 (前 {len(top)} 个) ==")
-        for r in top:
+    top_rows = [r for r in results if r["ok"]][:top]
+    if do_speed:
+        log(f"== 阶段2: 下载速度实测 (前 {len(top_rows)} 个) ==")
+        for i, r in enumerate(top_rows):
+            if cancel is not None and cancel.is_set():
+                break
             sp = measure_download(r["name"])
             r.update(sp)
             tg = "/".join(r["tags"])
             log(f"  {'✓' if sp['ok'] else '✗'} [{tg:<4}] {r['name'][:36]:<38} "
                 f"G {r['delay_G'] or '-'}ms  H {r['delay_H'] or '-'}ms  "
                 f"速度 {sp.get('mbps', 0)} Mbps" + (f"  ({sp.get('error')})" if sp.get("error") else ""))
+            if progress:
+                progress(len(names) * 2 + i + 1, len(names) * 2 + len(top_rows), ok_g + ok_h)
 
     best = pick_best(results)
     if not best:
-        log("!! 未选出可用线路")
-        return 1
+        stop_core()
+        return {"ok": False, "summary": {}, "error": "未选出可用线路"}
     log(f"== 最优线路: {best['name']}  标签 {'/'.join(best['tags'])}  "
         f"G {best['delay_G'] or '-'}ms  H {best['delay_H'] or '-'}ms  速度 {best.get('mbps', 0)} Mbps ==")
 
-    # 切换组到最优线路
     set_group("BEST", best["name"])
     set_group("PROXY", "BEST")
     state["best"] = best["name"]
@@ -253,7 +265,28 @@ def main() -> int:
         "mbps": best.get("mbps", 0), "updated_at": now,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"已保存: {BEST_FILE} / {RESULT_FILE} / {SITE_TAGS_FILE}")
-    log(f"系统代理端口: 127.0.0.1:{MIXED_PORT}  (开启: python proxy_on.py)")
+    return {"ok": True, "summary": {"best": best["name"], "total": len(names),
+                                    "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both},
+            "error": None}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="代理线路自动测速并保留最优线路")
+    ap.add_argument("--limit", type=int, default=0, help="只测前 N 个节点 (默认全部)")
+    ap.add_argument("--workers", type=int, default=16, help="并发数 (默认16)")
+    ap.add_argument("--timeout", type=int, default=5000, help="单节点延迟超时 ms (默认5000)")
+    ap.add_argument("--top", type=int, default=8, help="下载测速的候选数 (默认8)")
+    ap.add_argument("--no-speed", action="store_true", help="只测延迟, 不做下载测速")
+    ap.add_argument("--alive-only", action="store_true",
+                    help="CI 存活检查模式: 只测双站延迟并提交 alive_nodes.json, 不做下载测速/不选线")
+    args = ap.parse_args()
+
+    result = run_test(limit=args.limit, workers=args.workers, timeout_ms=args.timeout,
+                      top=args.top, do_speed=not args.no_speed, alive_only=args.alive_only)
+    if not result["ok"] and not args.alive_only:
+        return 1
+    if result["ok"]:
+        log(f"系统代理端口: 127.0.0.1:{MIXED_PORT}  (开启: python proxy_on.py)")
     return 0
 
 
