@@ -3,6 +3,7 @@ name: Fetch Free Nodes
 # 定时抓取免费节点并自动提交到仓库
 # cron 为 UTC 时间: 00:30 / 12:30 = 北京时间 08:30 / 20:30 (节点站每日更新, 一天两次足够)
 on:
+  push:
   schedule:
     - cron: "30 0,12 * * *"
   workflow_dispatch: {}   # 支持在 Actions 页面手动触发
