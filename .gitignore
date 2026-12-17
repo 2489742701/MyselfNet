@@ -4,3 +4,11 @@ __pycache__/
 venv/
 .idea/
 .vscode/
+
+# 本机探测脚本与密钥不入库
+probe_net.py
+probe_net2.py
+probe_net3.py
+deploy_key/
+# 本地临时下载物
+*.zip
