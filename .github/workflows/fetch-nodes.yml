@@ -98,7 +98,18 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Generate Android (SFA) subscription
-        run: python android_setup.py --gen
+        run: |
+          python android_setup.py --gen
+          # 同时发布到 GitHub Pages, 手机不挂代理也能直连拉取
+          cp output/sfa_subscription.json docs/sfa_subscription.json
+          python - <<'PY'
+          import base64, pathlib
+          p = pathlib.Path('output/nodes.txt')
+          if p.exists():
+              raw = p.read_text(encoding='utf-8').strip()
+              b64 = base64.b64encode(raw.encode()).decode()
+              pathlib.Path('docs/sub_base64.txt').write_text(b64, encoding='utf-8')
+          PY
 
       - name: Commit android subscription
         run: |
@@ -106,7 +117,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase origin master || true
           if [ -n "$(git status --porcelain)" ]; then
-            git add output/sfa_subscription.json output/sfa_subscription_meta.json
+            git add output/sfa_subscription.json output/sfa_subscription_meta.json \
+                    docs/sfa_subscription.json docs/sub_base64.txt
             git commit -m "auto: 更新安卓订阅 $(date -u '+%Y-%m-%d %H:%M UTC')"
             git push
           else
