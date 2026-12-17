@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import requests
 
-from proxy_common import MIXED_PORT, RUNTIME, log
+from proxy_common import MIXED_PORT, ROOT, RUNTIME, log
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -58,6 +59,23 @@ def _find_exe(*candidates: str) -> str | None:
     return None
 
 
+def _resolve_exe(exe: str) -> str:
+    """解析程序路径: 支持相对路径 (相对本工具目录 / PATH 查找) 与环境变量。"""
+    e = os.path.expandvars(exe)
+    if Path(e).exists():
+        return str(Path(e))
+    # 相对本目录
+    p = ROOT / e
+    if p.exists():
+        return str(p)
+    # 仅文件名 → 在 PATH 里找
+    if not Path(e).is_absolute() and "." in e:
+        found = shutil.which(e)
+        if found:
+            return found
+    return exe
+
+
 def default_apps() -> list[dict]:
     pf = os.environ.get("ProgramFiles", r"C:\Program Files")
     pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
@@ -65,35 +83,50 @@ def default_apps() -> list[dict]:
     edge = _find_exe(
         pf86 + r"\Microsoft\Edge\Application\msedge.exe",
         pf + r"\Microsoft\Edge\Application\msedge.exe",
+        r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
     )
     chrome = _find_exe(
         pf + r"\Google\Chrome\Application\chrome.exe",
         pf86 + r"\Google\Chrome\Application\chrome.exe",
         local + r"\Google\Chrome\Application\chrome.exe",
+        r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
     )
     apps = [
-        # 默认用系统原有浏览器配置 (和平时一样, 不隔离)
-        {"name": "Edge", "exe": edge or "", "args": [], "browser": True,
-         "isolated": False, "home": "https://www.google.com"},
-        {"name": "Chrome", "exe": chrome or "", "args": [], "browser": True,
-         "isolated": False, "home": "https://www.google.com"},
+        # Edge 每台 Windows 机器都有, 永远默认添加 (找不到绝对路径时存相对描述, 启动时再解析)
+        {"name": "Edge", "exe": edge or r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+         "args": [], "browser": True, "isolated": False, "home": "https://www.google.com"},
     ]
-    return [a for a in apps if a["exe"]]
+    if chrome:
+        apps.append({"name": "Chrome", "exe": chrome, "args": [], "browser": True,
+                     "isolated": False, "home": "https://www.google.com"})
+    return apps
 
 
 def load_apps() -> list[dict]:
-    """读取用户应用列表 (含默认浏览器); 不存在时写入默认列表。"""
+    """读取用户应用列表 (含默认浏览器); 不存在时写入默认列表。
+
+    存的 exe 路径在返回前经 _resolve_exe 解析 (支持相对路径/环境变量/PATH),
+    所以换机器或程序挪位置后仍能用。
+    """
     RUNTIME.mkdir(parents=True, exist_ok=True)
     if APPS_FILE.exists():
         try:
             apps = json.loads(APPS_FILE.read_text(encoding="utf-8"))
             if isinstance(apps, list):
-                # 补充可能缺失的默认浏览器
                 have = {(a.get("name"), a.get("exe")) for a in apps if isinstance(a, dict)}
                 for d in default_apps():
-                    if (d["name"], d["exe"]) not in have:
+                    if (d["name"], d["exe"]) not in have and not any(
+                            a.get("name") == d["name"] for a in apps):
                         apps.append(d)
-                return [a for a in apps if isinstance(a, dict) and a.get("exe")]
+                out = []
+                for a in apps:
+                    if not (isinstance(a, dict) and a.get("exe")):
+                        continue
+                    a = dict(a)
+                    a["exe"] = _resolve_exe(a["exe"])
+                    if Path(a["exe"]).exists():
+                        out.append(a)
+                return out
         except Exception:
             pass
     apps = default_apps()

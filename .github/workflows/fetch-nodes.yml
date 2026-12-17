@@ -78,3 +78,37 @@ jobs:
           else
             echo "存活表无变化, 跳过提交"
           fi
+
+  android:
+    # 用存活表过滤节点, 生成安卓端 (SFA = sing-box for Android) 可直接导入的订阅
+    # output/sfa_subscription.json, 手机端用 raw URL 导入后自动更新
+    needs: alive-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate Android (SFA) subscription
+        run: python android_setup.py --gen
+
+      - name: Commit android subscription
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin master || true
+          if [ -n "$(git status --porcelain)" ]; then
+            git add output/sfa_subscription.json output/sfa_subscription_meta.json
+            git commit -m "auto: 更新安卓订阅 $(date -u '+%Y-%m-%d %H:%M UTC')"
+            git push
+          else
+            echo "安卓订阅无变化, 跳过提交"
+          fi

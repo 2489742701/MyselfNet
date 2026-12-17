@@ -56,6 +56,9 @@ WIKI_PAGES = (
     ("Goflyway免费账号", "Goflyway%E5%85%8D%E8%B4%B9%E8%B4%A6%E5%8F%B7"),
 )
 MIBEI_CATEGORY = "https://www.mibei77.com/category/jiedian"
+# 源5: Pawdroid/Free-servers 每日订阅 (raw.githubusercontent.com 直连国内被墙,
+# 但 GitHub Actions runner 上可直接访问; 内容为 base64 订阅, extract_uris 自动解码)
+PAWDROID_SUB = "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
 # 仅信任 aa.mibei77.com 域的订阅文件; 机场推广是 golink 跳转/官网链接, 不会匹配
 MIBEI_SUB_RE = re.compile(r"https://aa\.mibei77\.com/[^\s'\"<>\)\\]+?\.(?:txt|yaml|json)")
 MIBEI_TITLE_DATE = re.compile(r"(\d{4})年(\d{2})月(\d{2})日")
@@ -386,6 +389,32 @@ def fetch_source_mibei(session: requests.Session, max_articles: int, max_days: i
     return stats
 
 
+# ---------------------------------------------------------------- 源5: Pawdroid/Free-servers 订阅
+def fetch_source_pawdroid(session: requests.Session) -> dict:
+    """抓取 Pawdroid/Free-servers 的 base64 订阅 (GitHub 每日更新)。
+
+    国内直连 raw.githubusercontent.com 会被墙, 所以 CI (GitHub runner) 上跑最稳;
+    本地抓取失败不影响其它源。内容为 base64 URI 列表, extract_uris 自动解码。
+    """
+    log("== 源5: Pawdroid/Free-servers 订阅 ==")
+    stats = {"uris": [], "clash": [], "singbox": [], "files": 0, "failed": 0}
+    text = http_get(PAWDROID_SUB, session=session)
+    if not text or not text.strip():
+        log("  ✗ 订阅获取失败")
+        stats["failed"] = -1
+        return stats
+    uris = extract_uris(text)
+    if not uris:
+        log("  ✗ 订阅内容解析不出 URI")
+        stats["failed"] = 1
+        return stats
+    stats["files"] = 1
+    stats["uris"] = uris
+    from collections import Counter
+    log(f"  ✓ {len(uris)} 个节点: {dict(Counter(u.split('://')[0] for u in uris))}")
+    return stats
+
+
 # ---------------------------------------------------------------- 合并去重
 def dedup_uris(uris: list[str]) -> list[str]:
     """两级去重: ① 整串完全相同 ② 同协议+server+port+凭据 (同一账号重复发布视为同一节点)。
@@ -573,10 +602,12 @@ def main() -> int:
         "freeclashnode": fetch_source_fcn(session, args.max_articles, args.days),
         "alvin9999_wiki": fetch_source_wiki(session),
         "mibei77": fetch_source_mibei(session, args.max_articles, args.days),
+        "pawdroid": fetch_source_pawdroid(session),
     }
 
     all_uris = (stats["apis_github"]["uris"] + stats["freeclashnode"]["uris"]
-                + stats["alvin9999_wiki"]["uris"] + stats["mibei77"]["uris"])
+                + stats["alvin9999_wiki"]["uris"] + stats["mibei77"]["uris"]
+                + stats["pawdroid"]["uris"])
     all_clash = (stats["apis_github"]["clash"] + stats["freeclashnode"]["clash"]
                  + stats["mibei77"]["clash"])
     all_sb = (stats["apis_github"]["singbox"] + stats["freeclashnode"]["singbox"]

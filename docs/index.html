@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyselfNet · 免费节点代理管家</title>
+<meta name="description" content="自动抓取免费节点、自动测速选最优线路、桌面代理管家 + 安卓端订阅。">
+<style>
+  :root { --bg:#0f1116; --panel:#171a22; --panel2:#1f232e; --fg:#e8eaf0; --muted:#8b93a7; --accent:#4f8cff; --green:#2ecc71; --red:#ff5c5c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:980px; margin:0 auto; padding:0 20px; }
+  header { border-bottom:1px solid #232733; background:rgba(15,17,22,.9); position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
+  header .wrap { display:flex; align-items:center; justify-content:space-between; height:60px; }
+  .brand { font-weight:700; font-size:17px; letter-spacing:.3px; }
+  .brand span { color:var(--accent); }
+  nav a { color:var(--muted); margin-left:20px; font-size:14px; }
+  nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
+  .hero { padding:64px 0 40px; }
+  .hero h1 { font-size:34px; margin:0 0 12px; letter-spacing:.5px; }
+  .hero p { color:var(--muted); font-size:16px; max-width:720px; margin:0 0 26px; }
+  .btn { display:inline-block; padding:11px 22px; border-radius:8px; font-weight:600; font-size:15px; margin:0 10px 10px 0; }
+  .btn.primary { background:var(--accent); color:#fff; }
+  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid #2c3140; }
+  .btn:hover { text-decoration:none; filter:brightness(1.08); }
+  h2 { font-size:22px; margin:44px 0 14px; }
+  h3 { font-size:17px; margin:26px 0 8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:18px 0; }
+  .card { background:var(--panel); border:1px solid #232733; border-radius:12px; padding:18px 20px; }
+  .card h3 { margin:0 0 8px; font-size:16px; }
+  .card p { margin:0; color:var(--muted); font-size:14px; }
+  .tag { display:inline-block; font-size:12px; padding:2px 9px; border-radius:99px; background:#22304d; color:#9fc0ff; margin-right:6px; }
+  .shot { width:100%; border-radius:12px; border:1px solid #232733; margin:18px 0; display:block; }
+  pre { background:var(--panel); border:1px solid #232733; border-radius:10px; padding:14px 16px; overflow-x:auto; font-size:13px; line-height:1.6; }
+  code { font-family:Consolas,"SF Mono",Menlo,monospace; }
+  .steps { counter-reset:step; padding:0; list-style:none; }
+  .steps li { position:relative; padding:0 0 18px 46px; }
+  .steps li:before { counter-increment:step; content:counter(step); position:absolute; left:0; top:0; width:30px; height:30px; border-radius:50%; background:var(--panel2); border:1px solid #2c3140; text-align:center; line-height:30px; font-weight:700; color:var(--accent); }
+  .steps li b { display:block; }
+  .steps li span { color:var(--muted); font-size:14px; }
+  .note { background:#1a2333; border-left:3px solid var(--accent); padding:12px 16px; border-radius:0 8px 8px 0; color:#c6d2e6; font-size:14px; margin:16px 0; }
+  .warn { background:#2a2218; border-left:3px solid #f5a623; padding:12px 16px; border-radius:0 8px 8px 0; color:#e6d3b3; font-size:14px; margin:16px 0; }
+  footer { margin-top:60px; border-top:1px solid #232733; padding:24px 0 40px; color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid #232733; }
+  th { color:var(--muted); font-weight:600; font-size:13px; }
+  @media (max-width:600px){ .hero h1{font-size:26px} header .wrap{height:54px} nav a{margin-left:12px} }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand">Myself<span>Net</span></div>
+    <nav>
+      <a href="index.html" class="active">介绍</a>
+      <a href="download.html">获取</a>
+      <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+  <section class="hero">
+    <h1>免费节点代理管家</h1>
+    <p>自动抓取公开免费节点 → GitHub Actions 全自动测速筛活 → 本地一键选出最优线路。
+       桌面端只开本机代理端口（不动系统网络），安卓端导入订阅即可用。</p>
+    <a class="btn primary" href="download.html">立即获取</a>
+    <a class="btn ghost" href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">查看源码</a>
+  </section>
+
+  <h2>它做什么</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>🔄 每天自动抓节点</h3>
+      <p>5 个公开源：GitHub Pages API、freeclashnode 论坛、Alvin9999 wiki、mibei77、Pawdroid 订阅。
+         每天北京时间 08:30 / 20:30 由 GitHub Actions 自动抓取并提交。</p>
+    </div>
+    <div class="card">
+      <h3>⚡ 两级测速</h3>
+      <p>GitHub runner 全量测活（无墙环境，筛掉失效节点）→ 本地精测排序（含 GFW 段，才是你的真实速度）。
+         结果带 <span class="tag">G</span><span class="tag">H</span><span class="tag">GH</span> 站点标签缓存。</p>
+    </div>
+    <div class="card">
+      <h3>🖥 桌面代理管家</h3>
+      <p>一键启动最优线路，只开 <code>127.0.0.1:7890</code>；全局代理是独立按钮（先备份原设置，可一键恢复）。</p>
+    </div>
+    <div class="card">
+      <h3>🧠 智能模式</h3>
+      <p>只让指定应用和下载走代理：Edge/Chrome 用你原来的配置启动，外网下载支持断点续传与自动重试。</p>
+    </div>
+    <div class="card">
+      <h3>📱 安卓端</h3>
+      <p>用 SFA（sing-box for Android）导入订阅，自动过滤到存活节点，默认 AUTO 自动选延迟最低的线路。</p>
+    </div>
+    <div class="card">
+      <h3>🧩 自定义线路</h3>
+      <p>可粘贴自己的 vmess / vless / trojan / ss 链接或订阅地址，加入后排在列表最前，随时手动切换。</p>
+    </div>
+  </div>
+
+  <h2>界面预览</h2>
+  <img class="shot" src="assets/gui_smart.png" alt="智能模式界面">
+  <img class="shot" src="assets/gui_route.png" alt="手动选线路界面">
+
+  <h2>快速开始</h2>
+  <ol class="steps">
+    <li><b>下载桌面端</b><span>到「<a href="download.html">获取</a>」页下载 Windows 压缩包，解压。</span></li>
+    <li><b>双击「启动代理管家.bat」</b><span>首次运行会自动下载 mihomo 核心（约 22 MB）。</span></li>
+    <li><b>点「⬇ 抓取节点」</b><span>或直接 <code>git pull</code> 拿到 GitHub 每天更新的节点。</span></li>
+    <li><b>点「⚡ 测速选最优」</b><span>后台无阻塞测速，选完自动切到最优线路。</span></li>
+    <li><b>点「▶ 启动代理」</b><span>只开本机端口 7890，系统网络不受影响；需要时再点「🌐 全局代理」。</span></li>
+  </ol>
+
+  <h2>工作原理</h2>
+  <table>
+    <tr><th>层</th><th>做什么</th><th>在哪运行</th></tr>
+    <tr><td>抓取</td><td>5 个公开源提取节点 URI，去重、生成 clash / sing-box / base64 订阅</td><td>GitHub Actions</td></tr>
+    <tr><td>存活测速</td><td>对 Google / GitHub 端点测延迟，输出 <code>alive_nodes.json</code></td><td>GitHub Actions</td></tr>
+    <tr><td>安卓订阅</td><td>按存活表过滤，生成 SFA 可导入的配置</td><td>GitHub Actions</td></tr>
+    <tr><td>精测选优</td><td>本地对存活节点下载测速，选出最优线路</td><td>你的电脑</td></tr>
+  </table>
+
+  <div class="note">
+    <b>关于"测速准不准"：</b>GitHub runner 在数据中心，没有 GFW 这一段，所以它测的是「节点本身活不活」；
+    你本地的真实排名必须在本机测。两级配合：GitHub 筛掉死节点，本地只精测幸存者。
+  </div>
+
+  <div class="warn">
+    所有节点均来自公开互联网分享，仅供学习测试与临时使用，请勿用于非法用途。免费节点不稳定且存在隐私风险，重要流量请使用付费服务。
+  </div>
+</div>
+
+<footer>
+  <div class="wrap">
+    MyselfNet · 免费节点自动抓取与代理管家 ·
+    <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub 仓库</a>
+  </div>
+</footer>
+</body>
+</html>

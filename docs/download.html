@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>获取 · MyselfNet</title>
+<style>
+  :root { --bg:#0f1116; --panel:#171a22; --panel2:#1f232e; --fg:#e8eaf0; --muted:#8b93a7; --accent:#4f8cff; --green:#2ecc71; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:980px; margin:0 auto; padding:0 20px; }
+  header { border-bottom:1px solid #232733; background:rgba(15,17,22,.9); position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
+  header .wrap { display:flex; align-items:center; justify-content:space-between; height:60px; }
+  .brand { font-weight:700; font-size:17px; }
+  .brand span { color:var(--accent); }
+  nav a { color:var(--muted); margin-left:20px; font-size:14px; }
+  nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
+  h1 { font-size:30px; margin:44px 0 8px; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  h2 { font-size:21px; margin:40px 0 14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid #232733; border-radius:12px; padding:20px; }
+  .card h3 { margin:0 0 6px; font-size:17px; }
+  .card p { color:var(--muted); font-size:14px; margin:0 0 14px; }
+  .btn { display:inline-block; padding:10px 20px; border-radius:8px; font-weight:600; font-size:14px; background:var(--accent); color:#fff; }
+  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid #2c3140; }
+  .btn:hover { text-decoration:none; filter:brightness(1.08); }
+  .link-row { display:flex; align-items:center; gap:10px; margin:10px 0; flex-wrap:wrap; }
+  code { font-family:Consolas,"SF Mono",Menlo,monospace; background:var(--panel2); padding:3px 8px; border-radius:6px; font-size:12.5px; word-break:break-all; }
+  .qr { background:#fff; padding:10px; border-radius:10px; width:190px; height:190px; display:block; margin:8px 0; }
+  .note { background:#1a2333; border-left:3px solid var(--accent); padding:12px 16px; border-radius:0 8px 8px 0; color:#c6d2e6; font-size:14px; margin:16px 0; }
+  table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid #232733; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:13px; }
+  footer { margin-top:60px; border-top:1px solid #232733; padding:24px 0 40px; color:var(--muted); font-size:13px; }
+  .qr-wrap { display:flex; gap:26px; flex-wrap:wrap; align-items:flex-start; margin:16px 0; }
+  .qr-item { text-align:center; font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand">Myself<span>Net</span></div>
+    <nav>
+      <a href="index.html">介绍</a>
+      <a href="download.html" class="active">获取</a>
+      <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+  <h1>获取</h1>
+  <p class="sub">所有内容自动更新（每天北京时间 08:30 / 20:30）。点开链接即可，无需注册。</p>
+
+  <h2>桌面端（Windows）</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>🖥 代理管家压缩包</h3>
+      <p>含桌面 GUI、抓取/测速脚本与启动 BAT。解压后双击「启动代理管家.bat」，首次会自动下载 mihomo 核心。</p>
+      <a class="btn" href="https://github.com/2489742701/MyselfNet/archive/refs/heads/master.zip">下载 ZIP</a>
+      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">仓库首页</a>
+    </div>
+    <div class="card">
+      <h3>📦 已有安装方式</h3>
+      <p>也可以克隆仓库后直接运行：</p>
+      <pre style="background:#0d0f14;border:1px solid #232733;border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:12.5px"><code>git clone https://github.com/2489742701/MyselfNet.git
+cd MyselfNet
+python proxy_gui.py</code></pre>
+    </div>
+  </div>
+
+  <h2>安卓端（SFA = sing-box for Android）</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>📱 客户端 APK</h3>
+      <p>sing-box 官方安卓客户端，内置核心，装完直接导入订阅。</p>
+      <a class="btn" href="https://github.com/SagerNet/sing-box/releases/download/v1.12.14/SFA-1.12.14-universal.apk">下载 APK (63 MB)</a>
+      <a class="btn ghost" href="https://github.com/SagerNet/sing-box/releases" target="_blank" rel="noopener">最新版本</a>
+    </div>
+    <div class="card">
+      <h3>🔗 订阅地址</h3>
+      <p>每天自动更新，只包含存活节点，默认 AUTO 自动选延迟最低线路。</p>
+      <code>https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/sfa_subscription.json</code>
+    </div>
+  </div>
+
+  <h3 style="margin-top:24px">手机扫码导入</h3>
+  <div class="qr-wrap">
+    <div class="qr-item">
+      <img class="qr" src="assets/qr_sfa.png" alt="SFA 订阅二维码">
+      SFA 订阅地址
+    </div>
+    <div class="qr-item">
+      <img class="qr" src="assets/qr_sub.png" alt="base64 订阅二维码">
+      v2rayN / 通用 base64 订阅
+    </div>
+  </div>
+
+  <h2>订阅链接（多客户端通用）</h2>
+  <table>
+    <tr><th>文件</th><th>用途</th><th>链接</th></tr>
+    <tr><td><code>sfa_subscription.json</code></td><td>SFA / sing-box 安卓端（只含存活节点）</td>
+        <td><a href="https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/sfa_subscription.json">raw</a></td></tr>
+    <tr><td><code>sub_base64.txt</code></td><td>v2rayN / Shadowrocket / NekoBox 通用 base64 订阅</td>
+        <td><a href="https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/sub_base64.txt">raw</a></td></tr>
+    <tr><td><code>clash.yaml</code></td><td>Clash / mihomo 完整配置</td>
+        <td><a href="https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/clash.yaml">raw</a></td></tr>
+    <tr><td><code>singbox.json</code></td><td>Sing-Box 完整配置</td>
+        <td><a href="https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/singbox.json">raw</a></td></tr>
+    <tr><td><code>nodes.txt</code></td><td>全部节点 URI 明文</td>
+        <td><a href="https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/nodes.txt">raw</a></td></tr>
+    <tr><td><code>alive_nodes.json</code></td><td>GitHub 端存活测速表（带 G/H 标签与延迟）</td>
+        <td><a href="https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/alive_nodes.json">raw</a></td></tr>
+  </table>
+
+  <div class="note">
+    <b>订阅地址打不开？</b> <code>raw.githubusercontent.com</code> 在国内经常被墙。电脑端可以直接用仓库里的文件；
+    手机端如果拉不到，可以先用电脑下载 <code>sfa_subscription.json</code> 传到手机，再用 SFA 的「从文件导入」。
+    也可以试试镜像：<code>https://ghproxy.net/https://raw.githubusercontent.com/2489742701/MyselfNet/master/output/sfa_subscription.json</code>
+  </div>
+
+  <h2>手机端配置步骤</h2>
+  <ol>
+    <li>安装 SFA（上面 APK）。</li>
+    <li>打开 SFA → 配置（Configuration）→ 右上角 <b>+</b> → 类型选 <b>URL</b>。</li>
+    <li>名称填 <code>MyselfNet</code>，URL 填上面那个订阅地址（或扫二维码）。</li>
+    <li>保存后回到主界面，选中该配置，点启动（▶）。</li>
+    <li>默认 <b>PROXY → AUTO</b> 会自动选延迟最低的存活节点，每 10 分钟自动复测。</li>
+  </ol>
+
+  <h2>Windows 端使用步骤</h2>
+  <ol>
+    <li>解压，双击「启动代理管家.bat」。</li>
+    <li>点「⬇ 抓取节点」拿最新节点（或 <code>git pull</code>）。</li>
+    <li>点「⚡ 测速选最优」后台测速，选出最优线路。</li>
+    <li>点「▶ 启动代理」：只开 <code>127.0.0.1:7890</code>，不动系统网络。</li>
+    <li>需要时再点「🌐 全局代理」（会先备份原设置，可一键恢复）。</li>
+  </ol>
+</div>
+
+<footer>
+  <div class="wrap">
+    MyselfNet · <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub 仓库</a>
+  </div>
+</footer>
+</body>
+</html>
