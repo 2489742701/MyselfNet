@@ -44,19 +44,163 @@ def _proxy_key(p: dict) -> tuple:
     return (str(p.get("type")), str(p.get("server", "")).lower(), int(p.get("port") or 0), str(cred))
 
 
-def load_alive_names() -> list[str] | None:
-    """读取 GitHub 端存活表, 返回存活的节点名列表; 没有则 None。"""
-    if not ALIVE_FILE.exists():
+def _tls(p: dict) -> dict | None:
+    """Clash 节点 → sing-box tls 对象; 无 TLS 返回 None。
+
+    hysteria / hysteria2 / trojan / tuic 协议本身强制 TLS (clash 节点里可能没写 tls: true),
+    所以这些类型一律补上 tls 对象, 否则 sing-box 校验报 "TLS required"。
+    """
+    reality = p.get("reality-opts")
+    typ = str(p.get("type") or "").lower()
+    tls_on = bool(p.get("tls")) or bool(reality) or typ in ("hysteria", "hysteria2", "trojan", "tuic")
+    if not tls_on:
         return None
+    t: dict = {"enabled": True}
+    sni = p.get("sni") or p.get("servername") or p.get("host")
+    if sni:
+        t["server_name"] = sni
+    if p.get("skip-cert-verify"):
+        t["insecure"] = True
+    alpn = p.get("alpn")
+    if alpn:
+        t["alpn"] = alpn if isinstance(alpn, list) else [alpn]
+    fp = p.get("client-fingerprint")
+    if fp:
+        # sing-box 的 uTLS 指纹集合有限; 未知/unsafe 之类的值去掉, 避免整个配置校验失败
+        if str(fp).lower() in ("chrome", "firefox", "edge", "safari", "360", "qq",
+                               "ios", "android", "random", "randomized"):
+            t["utls"] = {"enabled": True, "fingerprint": str(fp).lower()}
+    if isinstance(reality, dict) and reality.get("public-key"):
+        t["reality"] = {"enabled": True, "public_key": reality.get("public-key", ""),
+                        "short_id": reality.get("short-id", "")}
+    return t
+
+
+def _transport(p: dict):
+    """Clash 节点 → sing-box transport 对象; 无传输层返回 None, 不支持返回 False。"""
+    net = str(p.get("network") or "").lower()
+    if not net or net in ("tcp", "raw"):
+        return None
+    if net == "ws":
+        o = p.get("ws-opts") or {}
+        t: dict = {"type": "ws", "path": o.get("path", "/")}
+        headers = o.get("headers")
+        if isinstance(headers, dict) and headers:
+            t["headers"] = headers
+        return t
+    if net == "grpc":
+        o = p.get("grpc-opts") or {}
+        return {"type": "grpc", "service_name": o.get("grpc-service-name", "")}
+    if net == "h2":
+        o = p.get("h2-opts") or {}
+        t = {"type": "http", "path": o.get("path", "/")}
+        if o.get("host"):
+            t["host"] = o["host"] if isinstance(o["host"], list) else [o["host"]]
+        return t
+    if net == "httpupgrade":
+        o = p.get("http-opts") or {}
+        t = {"type": "httpupgrade", "path": o.get("path", "/")}
+        if o.get("headers"):
+            t["headers"] = o["headers"]
+        return t
+    if net == "xhttp":
+        return False  # sing-box 不支持 xhttp
+    return False
+
+
+def clash_to_singbox(p: dict, tag: str) -> dict | None:
+    """把 Clash(mihomo) 节点转换为 sing-box outbound; 不支持返回 None。"""
+    typ = str(p.get("type") or "").lower()
+    server = p.get("server")
+    port = p.get("port")
+    if not server or not port:
+        return None
+    out: dict = {"tag": tag, "server": server, "server_port": int(port)}
+    if typ == "ss":
+        out.update({"type": "shadowsocks", "method": p.get("cipher"), "password": p.get("password", "")})
+        plugin = p.get("plugin")
+        if plugin:
+            out["plugin"] = plugin
+            opts = p.get("plugin-opts") or {}
+            if plugin == "obfs":
+                out["plugin_opts"] = f"obfs={opts.get('mode', 'http')};obfs-host={opts.get('host', '')}"
+            elif plugin in ("v2ray-plugin", "xray-plugin"):
+                parts = [f"mode={opts.get('mode', 'websocket')}"]
+                if opts.get("tls"):
+                    parts.append("tls")
+                if opts.get("host"):
+                    parts.append(f"host={opts['host']}")
+                if opts.get("path"):
+                    parts.append(f"path={opts['path']}")
+                out["plugin_opts"] = ";".join(parts)
+    elif typ == "vmess":
+        out.update({"type": "vmess", "uuid": p.get("uuid"), "alter_id": int(p.get("alterId") or 0),
+                    "security": p.get("cipher") or "auto"})
+    elif typ == "vless":
+        out.update({"type": "vless", "uuid": p.get("uuid")})
+        if p.get("flow"):
+            out["flow"] = p["flow"]
+        pe = str(p.get("packet-encoding") or "").lower()
+        # sing-box 只认 packetaddr / xudp; "none" 等值会导致校验 panic
+        if pe in ("packetaddr", "xudp"):
+            out["packet_encoding"] = pe
+    elif typ == "trojan":
+        out.update({"type": "trojan", "password": p.get("password", "")})
+    elif typ == "hysteria2":
+        out.update({"type": "hysteria2", "password": p.get("password", "")})
+        if p.get("up"):
+            out["up_mbps"] = _int(p["up"], 20)
+        if p.get("down"):
+            out["down_mbps"] = _int(p["down"], 100)
+        if p.get("obfs"):
+            out["obfs"] = {"type": p["obfs"], "password": p.get("obfs-password", "")}
+    elif typ == "hysteria":
+        out.update({"type": "hysteria", "auth_str": p.get("auth-str", ""),
+                    "up_mbps": _int(p.get("up"), 10), "down_mbps": _int(p.get("down"), 50)})
+    elif typ == "tuic":
+        out.update({"type": "tuic", "uuid": p.get("uuid"), "password": p.get("password", "")})
+        if p.get("congestion-controller"):
+            out["congestion_control"] = p["congestion-controller"]
+        if p.get("udp-relay-mode"):
+            out["udp_relay_mode"] = p["udp-relay-mode"]
+    elif typ in ("socks5", "socks"):
+        out.update({"type": "socks"})
+        if p.get("username"):
+            out["username"] = p["username"]
+        if p.get("password"):
+            out["password"] = p["password"]
+    elif typ == "http":
+        out.update({"type": "http"})
+        if p.get("username"):
+            out["username"] = p["username"]
+        if p.get("password"):
+            out["password"] = p["password"]
+    elif typ == "anytls":
+        out.update({"type": "anytls", "password": p.get("password", "")})
+    elif typ == "wireguard":
+        return None  # sing-box 1.11+ 已弃用 legacy wireguard outbound, 直接跳过
+    else:
+        return None
+    tls = _tls(p)
+    if tls:
+        out["tls"] = tls
+    tr = _transport(p)
+    if tr is False:
+        return None
+    if tr:
+        out["transport"] = tr
+    return out
+
+
+def _int(v, default: int) -> int:
     try:
-        d = json.loads(ALIVE_FILE.read_text(encoding="utf-8"))
-        return [a["name"] for a in d.get("alive", [])]
+        return int(float(v))
     except Exception:
-        return None
+        return default
 
 
 def build_sfa_config(proxies: list[dict]) -> dict:
-    """从 proxies 生成 SFA 可导入的 sing-box 配置 (selector + urltest)。"""
+    """从 Clash proxies 生成 SFA 可导入的 sing-box 配置 (selector + urltest)。"""
     tags: list[str] = []
     seen: set[str] = set()
     outbounds: list[dict] = []
@@ -66,11 +210,11 @@ def build_sfa_config(proxies: list[dict]) -> dict:
         while tag in seen:
             tag = f"{base} #{i}"
             i += 1
+        o = clash_to_singbox(p, tag)
+        if not o:
+            continue
         seen.add(tag)
-        p = dict(p)
-        p["tag"] = tag
-        p.pop("name", None)
-        outbounds.append(p)
+        outbounds.append(o)
         tags.append(tag)
     if not tags:
         raise ValueError("没有可写入订阅的节点")
@@ -82,22 +226,33 @@ def build_sfa_config(proxies: list[dict]) -> dict:
              "default": "AUTO", "interrupt_exist_connections": False},
             {"type": "urltest", "tag": "AUTO", "outbounds": auto_tags,
              "url": "https://www.google.com/generate_204",
-             "interval": "10m", "tolerance": 50, "idle-timeout": "30m"},
+             "interval": "10m", "tolerance": 50},
         ] + outbounds,
         "route": {
             "rules": [
                 {"action": "sniff"},
-                {"protocol": "dns", "action": "hijack"},
+                {"protocol": "dns", "action": "hijack-dns"},
                 {"ip_is_private": True, "outbound": "direct"},
             ],
             "final": "PROXY",
             "auto_detect_interface": True,
         },
         "experimental": {
-            "cache_file": {"enabled": True, "store_fakeurl": True},
+            "cache_file": {"enabled": True},
             "clash_api": {"external_controller": "127.0.0.1:9090", "default_mode": "rule"},
         },
     }
+
+
+def load_alive_names() -> list[str] | None:
+    """读取 GitHub 端存活表, 返回存活的节点名列表; 没有则 None。"""
+    if not ALIVE_FILE.exists():
+        return None
+    try:
+        d = json.loads(ALIVE_FILE.read_text(encoding="utf-8"))
+        return [a["name"] for a in d.get("alive", [])]
+    except Exception:
+        return None
 
 
 def gen_subscription(use_alive: bool = True) -> dict:
