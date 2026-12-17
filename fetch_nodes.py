@@ -7,6 +7,9 @@
   1. https://q3dlaxpoaq.github.io/APIs/      — GitHub Pages 直连 API (cg*.txt / sc*.yaml)
   2. https://www.freeclashnode.com/          — 论坛站, 以文章 URL 中的时间关键字定位每日最新节点帖,
                                                自动过滤广告(/go/跳转、机场推广)与错误日期。
+  3. https://github.com/Alvin9999-max/fanqiang/wiki — GitHub wiki 节点页 (v2ray/ss/Goflyway 免费账号),
+                                               节点 URI 直接内嵌在页面正文中; 不走 raw.githubusercontent
+                                               (国内被墙), 页面中 Just-My-Socks/V2free 付费推广不抓。
 
 输出 (output/):
   nodes.txt      明文节点链接 (vmess/vless/trojan/ss/ssr/hysteria2...)
@@ -22,6 +25,7 @@
 import argparse
 import base64
 import datetime as dt
+import html as html_lib
 import json
 import re
 import sys
@@ -41,6 +45,13 @@ except Exception:
 APIS_INDEX = "https://q3dlaxpoaq.github.io/APIs/"
 FCN_HOME = "https://www.freeclashnode.com/"
 FCN_CATEGORY = "https://www.freeclashnode.com/free-node/"
+WIKI_BASE = "https://github.com/Alvin9999-max/fanqiang/wiki/"
+# 节点页 (URL 编码 slug, 显示名): 付费推广页 Just-My-Socks / V2free机场 不在内
+WIKI_PAGES = (
+    ("v2ray免费账号", "v2ray%E5%85%8D%E8%B4%B9%E8%B4%A6%E5%8F%B7"),
+    ("ss免费账号", "ss%E5%85%8D%E8%B4%B9%E8%B4%A6%E5%8F%B7"),
+    ("Goflyway免费账号", "Goflyway%E5%85%8D%E8%B4%B9%E8%B4%A6%E5%8F%B7"),
+)
 
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -191,6 +202,29 @@ def fetch_source_apis(session: requests.Session) -> dict:
     return stats
 
 
+# ---------------------------------------------------------------- 源3: Alvin9999-max/fanqiang GitHub Wiki
+def fetch_source_wiki(session: requests.Session) -> dict:
+    """抓取 wiki 节点页, 节点 URI 直接内嵌在渲染正文中。
+
+    必须先剥掉 <script> 数据载荷 (其中 URI 被写成 \\u0026 转义, 提取会得到截断的假节点),
+    再反转义 HTML 实体 (&amp; → &), 否则 URI 参数损坏。
+    """
+    log("== 源3: Alvin9999-max/fanqiang wiki ==")
+    stats = {"uris": [], "clash": [], "singbox": [], "files": 0, "failed": 0}
+    for name, slug in WIKI_PAGES:
+        page = http_get(WIKI_BASE + slug, session=session)
+        if not page:
+            stats["failed"] += 1
+            log(f"  ✗ {name}: 页面获取失败")
+            continue
+        page = re.sub(r"<script\b.*?</script>", "", page, flags=re.S | re.I)
+        uris = extract_uris(html_lib.unescape(page))
+        stats["files"] += 1
+        stats["uris"] += uris
+        log(f"  ✓ {name}: {len(uris)} 个节点 URI")
+    return stats
+
+
 # ---------------------------------------------------------------- 源2: freeclashnode 论坛 (按时间关键字)
 def parse_article_date(url_path: str) -> dt.date | None:
     """从文章 URL 提取日期并严格校验 (非法/未来日期 = 错误时间, 直接丢弃)。"""
@@ -333,9 +367,11 @@ def _endpoint_key(uri: str) -> str | None:
             cred, hostpart = userinfo, rest
         else:
             hostpart = body
-    m = re.match(r"\[?([0-9A-Za-z\.\-_:]+?)\]?:(\d+)", hostpart)
+    m = re.match(r"\[([^\]]+)\]:(\d+)", hostpart)      # IPv6 括号写法 [2001:bc8::1]:443
+    if not m:
+        m = re.match(r"([0-9A-Za-z\.\-_:]+?):(\d+)", hostpart)
     if m:
-        host = m.group(1).strip(".")
+        host = m.group(1).strip(".:")
         return f"{scheme}|{host}|{m.group(2)}|{cred}" if cred else f"{scheme}|{host}|{m.group(2)}"
     return None
 
@@ -461,9 +497,11 @@ def main() -> int:
     stats = {
         "apis_github": fetch_source_apis(session),
         "freeclashnode": fetch_source_fcn(session, args.max_articles, args.days),
+        "alvin9999_wiki": fetch_source_wiki(session),
     }
 
-    all_uris = stats["apis_github"]["uris"] + stats["freeclashnode"]["uris"]
+    all_uris = (stats["apis_github"]["uris"] + stats["freeclashnode"]["uris"]
+                + stats["alvin9999_wiki"]["uris"])
     all_clash = stats["apis_github"]["clash"] + stats["freeclashnode"]["clash"]
     all_sb = stats["apis_github"]["singbox"] + stats["freeclashnode"]["singbox"]
 
