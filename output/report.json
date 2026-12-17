@@ -1,7 +1,7 @@
 {
-  "updated_at": "2026-12-18T01:16:04",
-  "total_uris": 1164,
-  "clash_nodes": 916,
+  "updated_at": "2026-12-17T19:13:37",
+  "total_uris": 1837,
+  "clash_nodes": 1429,
   "singbox_outbounds": 31,
   "sources": {
     "apis_github": {
@@ -12,11 +12,11 @@
       "failed": 1
     },
     "freeclashnode": {
-      "uris": 784,
-      "clash": 527,
+      "uris": 2006,
+      "clash": 1424,
       "singbox": 55,
-      "files": 10,
-      "failed": 8,
+      "files": 16,
+      "failed": 0,
       "articles": 2
     },
     "alvin9999_wiki": {
