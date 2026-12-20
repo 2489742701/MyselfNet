@@ -1854,30 +1854,6 @@
     "🇺🇸US_393|172KB/s|A004-260618 [ffb6e70a8155]",
     "🇸🇬SG_120|401KB/s|M003-260806 [ffb8ec26f5e0]",
     "🇸🇬SG_106|167KB/s|M003-260806 [ffc921f8fb28]",
-    "NL荷兰(mibei77.com 米贝节点分享) (4) #2",
-    "🇨🇿CZ_1|123KB/s|K001-260618 [0513b3d73ab7]",
-    "🇧🇬BG_2|129KB/s|B004-260618 [072b70689008]",
-    "🇱🇹LT_6|118KB/s|B006-260618 [0b6c003e8089]",
-    "🇪🇸ES_4|116KB/s|B007-260618 [0e3823410132]",
-    "❓Other_49|70KB/s|M003-260806 [1874e8e3a9e5]",
-    "🇯🇵JP_8|158KB/s|B007-260618 [18d37fbdad4c]",
-    "🇹🇭TH_7|124KB/s|K001-260618 [1972cc1e9bd9]",
-    "🇯🇵JP_9|104KB/s|M003-260806 [19f7c2389ba6]",
-    "🇳🇱NL_18|252KB/s|B007-260618 [38a58eed92c3]",
-    "🇯🇵JP_6|123KB/s|B007-260618 [4208d9dcfa8e]",
-    "❓Other_121|104KB/s|B007-260618 [792feba98c20]",
-    "🇹🇭TH_9|224KB/s|R002-260618 [8be870c8d0dd]",
-    "❓Other_19|104KB/s|A004-260618 [94fae1a89b1c]",
-    "🇺🇸US_66|104KB/s|A001-260618 [9f6688e1a164]",
-    "🇸🇬SG_22|145KB/s|M003-260806 [aba273ed175e]",
-    "🇷🇴RO_3|329KB/s|R002-260618 [affdc6a4119f]",
-    "🇯🇵JP_5|148KB/s|B007-260618 [c0f5af1f4c37]",
-    "🇫🇷FR_4|530KB/s|A004-260618 [c582e8e587a7]",
-    "🇲🇾MY_1|67KB/s|A004-260618 [db8124a4d815]",
-    "🇯🇵JP_1|106KB/s|B007-260618 [e8dc5a608041]",
-    "❓Other_10|92KB/s|R002-260618 [f0848e5fffb1]",
-    "🇱🇹LT_2|110KB/s|M003-260806 [f32c6d2097d5]",
-    "❓Other_50|107KB/s|M003-260806 [fe62c1269822]",
     "乌克兰(mibei77.com 米贝节点分享) (4) #2",
     "CA加拿大(mibei77.com 米贝节点分享) (33) #2",
     "DE德国(mibei77.com 米贝节点分享) (10) #2",
@@ -1885,7 +1861,6 @@
     "GB英国(mibei77.com 米贝节点分享) (2) #2",
     "KR韩国(mibei77.com 米贝节点分享) (3)",
     "MX墨西哥(mibei77.com 米贝节点分享)",
-    "US美国(mibei77.com 米贝节点分享) (39) #2",
     "US美国(mibei77.com 米贝节点分享) (44) #2",
     "US美国(mibei77.com 米贝节点分享) (51) #2",
     "US美国(mibei77.com 米贝节点分享) (78)",
@@ -1910,7 +1885,8 @@
     "US美国(mibei77.com 米贝节点分享) (129)",
     "US美国(mibei77.com 米贝节点分享) (131)",
     "US美国(mibei77.com 米贝节点分享) (133)",
-    "US美国(mibei77.com 米贝节点分享) (134)"
+    "US美国(mibei77.com 米贝节点分享) (134)",
+    "意大利(mibei77.com 米贝节点分享) (8)"
    ],
    "default": "AUTO",
    "interrupt_exist_connections": false
@@ -26856,272 +26832,6 @@
    }
   },
   {
-   "tag": "NL荷兰(mibei77.com 米贝节点分享) (4) #2",
-   "server": "146.103.105.32",
-   "server_port": 8443,
-   "type": "vless",
-   "uuid": "9acefc01-f649-42f8-a09e-9d62414f140b",
-   "flow": "xtls-rprx-vision",
-   "tls": {
-    "enabled": true,
-    "server_name": "docs.blog-forme.ru",
-    "utls": {
-     "enabled": true,
-     "fingerprint": "chrome"
-    },
-    "reality": {
-     "enabled": true,
-     "public_key": "nalACuCZjV1sZx7QOH6yAIDio8mFI0FgVKYQvQHBKS4",
-     "short_id": "fb3a5f2d4ca346ed"
-    }
-   }
-  },
-  {
-   "tag": "🇨🇿CZ_1|123KB/s|K001-260618 [0513b3d73ab7]",
-   "server": "152.233.16.174",
-   "server_port": 9443,
-   "type": "http",
-   "password": "None",
-   "tls": {
-    "enabled": true,
-    "insecure": true
-   }
-  },
-  {
-   "tag": "🇧🇬BG_2|129KB/s|B004-260618 [072b70689008]",
-   "server": "213.183.63.60",
-   "server_port": 9098,
-   "type": "shadowsocks",
-   "method": "aes-256-cfb",
-   "password": "aLpQtfEZe445QyHk"
-  },
-  {
-   "tag": "🇱🇹LT_6|118KB/s|B006-260618 [0b6c003e8089]",
-   "server": "195.238.126.20",
-   "server_port": 9012,
-   "type": "shadowsocks",
-   "method": "aes-256-cfb",
-   "password": "xaupMUvhptwxdDUg"
-  },
-  {
-   "tag": "🇪🇸ES_4|116KB/s|B007-260618 [0e3823410132]",
-   "server": "5.188.181.201",
-   "server_port": 9054,
-   "type": "shadowsocks",
-   "method": "aes-256-cfb",
-   "password": "VcFuyXvND2yQWSFY"
-  },
-  {
-   "tag": "❓Other_49|70KB/s|M003-260806 [1874e8e3a9e5]",
-   "server": "104.18.0.1",
-   "server_port": 8443,
-   "type": "vmess",
-   "uuid": "60441548-b68e-43b2-8191-e3b884be4b3c",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "v2ray1.dozapp.xyz",
-    "alpn": [
-     ""
-    ]
-   },
-   "transport": {
-    "type": "ws",
-    "path": "/lMnsZUN4/",
-    "headers": {
-     "Host": "v2ray1.dozapp.xyz"
-    }
-   }
-  },
-  {
-   "tag": "🇯🇵JP_8|158KB/s|B007-260618 [18d37fbdad4c]",
-   "server": "8.216.7.248",
-   "server_port": 5555,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "123456"
-  },
-  {
-   "tag": "🇹🇭TH_7|124KB/s|K001-260618 [1972cc1e9bd9]",
-   "server": "109.66.136.242",
-   "server_port": 62000,
-   "type": "socks",
-   "username": "r3ZzP8WW",
-   "password": "zdnivBaI"
-  },
-  {
-   "tag": "🇯🇵JP_9|104KB/s|M003-260806 [19f7c2389ba6]",
-   "server": "8.216.15.55",
-   "server_port": 5555,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "123456"
-  },
-  {
-   "tag": "🇳🇱NL_18|252KB/s|B007-260618 [38a58eed92c3]",
-   "server": "213.176.16.147",
-   "server_port": 1080,
-   "type": "shadowsocks",
-   "method": "chacha20-ietf-poly1305",
-   "password": "lPqY7vP1FQ6EN47cUqw2a5tZXA_GAqF_"
-  },
-  {
-   "tag": "🇯🇵JP_6|123KB/s|B007-260618 [4208d9dcfa8e]",
-   "server": "8.216.1.127",
-   "server_port": 5555,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "123456"
-  },
-  {
-   "tag": "❓Other_121|104KB/s|B007-260618 [792feba98c20]",
-   "server": "152.228.162.19",
-   "server_port": 80,
-   "type": "vless",
-   "uuid": "25f86cb1-2140-4085-abcb-c3a0ea7a4be0",
-   "packet_encoding": "xudp",
-   "transport": {
-    "type": "ws",
-    "path": "/vless/",
-    "headers": {
-     "Host": "",
-     "User-Agent": "Mozilla/5.0 (Linux; Android 4.4.2; SM-G7102 Build/KOT49H) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/62.0.3202.84 Mobile Safari/537.36"
-    }
-   }
-  },
-  {
-   "tag": "🇹🇭TH_9|224KB/s|R002-260618 [8be870c8d0dd]",
-   "server": "87.81.70.239",
-   "server_port": 42000,
-   "type": "socks",
-   "username": "user2523",
-   "password": "Ksnervw2"
-  },
-  {
-   "tag": "❓Other_19|104KB/s|A004-260618 [94fae1a89b1c]",
-   "server": "8.209.198.176",
-   "server_port": 5555,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "123456"
-  },
-  {
-   "tag": "🇺🇸US_66|104KB/s|A001-260618 [9f6688e1a164]",
-   "server": "38.64.138.25",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "🇸🇬SG_22|145KB/s|M003-260806 [aba273ed175e]",
-   "server": "104.16.6.70",
-   "server_port": 8080,
-   "type": "vless",
-   "uuid": "990bf436-f1b9-4e7f-857d-14378acc4ae5",
-   "packet_encoding": "xudp",
-   "transport": {
-    "type": "ws",
-    "path": "/",
-    "headers": {
-     "Host": "free.nadun.store",
-     "User-Agent": "Mozilla/5.0 (Windows NT 6.2; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36"
-    }
-   }
-  },
-  {
-   "tag": "🇷🇴RO_3|329KB/s|R002-260618 [affdc6a4119f]",
-   "server": "193.176.84.35",
-   "server_port": 9002,
-   "type": "http",
-   "username": "null",
-   "password": "null",
-   "tls": {
-    "enabled": true,
-    "server_name": "193.176.84.35",
-    "insecure": true
-   }
-  },
-  {
-   "tag": "🇯🇵JP_5|148KB/s|B007-260618 [c0f5af1f4c37]",
-   "server": "47.74.24.29",
-   "server_port": 5555,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "123456"
-  },
-  {
-   "tag": "🇫🇷FR_4|530KB/s|A004-260618 [c582e8e587a7]",
-   "server": "162.19.82.57",
-   "server_port": 1270,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "🇲🇾MY_1|67KB/s|A004-260618 [db8124a4d815]",
-   "server": "47.81.145.184",
-   "server_port": 443,
-   "type": "shadowsocks",
-   "method": "aes-256-cfb",
-   "password": "amazonskr05"
-  },
-  {
-   "tag": "🇯🇵JP_1|106KB/s|B007-260618 [e8dc5a608041]",
-   "server": "8.211.131.30",
-   "server_port": 5555,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "123456"
-  },
-  {
-   "tag": "❓Other_10|92KB/s|R002-260618 [f0848e5fffb1]",
-   "server": "146.70.203.18",
-   "server_port": 443,
-   "type": "http",
-   "tls": {
-    "enabled": true,
-    "insecure": true
-   }
-  },
-  {
-   "tag": "🇱🇹LT_2|110KB/s|M003-260806 [f32c6d2097d5]",
-   "server": "195.238.126.20",
-   "server_port": 9011,
-   "type": "shadowsocks",
-   "method": "aes-256-cfb",
-   "password": "M3t2ZEQcMGRWBjRa"
-  },
-  {
-   "tag": "❓Other_50|107KB/s|M003-260806 [fe62c1269822]",
-   "server": "104.27.0.1",
-   "server_port": 8443,
-   "type": "vmess",
-   "uuid": "60441548-b68e-43b2-8191-e3b884be4b3c",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "v2ray1.dozapp.xyz",
-    "alpn": [
-     ""
-    ]
-   },
-   "transport": {
-    "type": "ws",
-    "path": "/lMnsZUN4/",
-    "headers": {
-     "Host": "v2ray1.dozapp.xyz"
-    }
-   }
-  },
-  {
    "tag": "乌克兰(mibei77.com 米贝节点分享) (4) #2",
    "server": "178.93.212.18",
    "server_port": 19999,
@@ -27232,21 +26942,6 @@
    "type": "shadowsocks",
    "method": "aes-256-gcm",
    "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (39) #2",
-   "server": "www.speedtest.net",
-   "server_port": 443,
-   "type": "vless",
-   "uuid": "d4733e5a-5850-4523-942e-f28f82ebf4a9",
-   "tls": {
-    "enabled": true,
-    "server_name": "party-5cn.pages.dev"
-   },
-   "transport": {
-    "type": "ws",
-    "path": "/"
-   }
   },
   {
    "tag": "US美国(mibei77.com 米贝节点分享) (44) #2",
@@ -27595,6 +27290,27 @@
     "path": "/",
     "headers": {
      "Host": "d1qgbph83a8fw2.cloudfront.net"
+    }
+   }
+  },
+  {
+   "tag": "意大利(mibei77.com 米贝节点分享) (8)",
+   "server": "202.50.253.106",
+   "server_port": 52014,
+   "type": "vless",
+   "uuid": "652c1a22-1b2a-42f0-8b01-16de5ca99da3",
+   "flow": "xtls-rprx-vision",
+   "tls": {
+    "enabled": true,
+    "server_name": "cloudflare.com",
+    "utls": {
+     "enabled": true,
+     "fingerprint": "random"
+    },
+    "reality": {
+     "enabled": true,
+     "public_key": "JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s",
+     "short_id": "d4b7e8c1a9f2b3e5"
     }
    }
   }
