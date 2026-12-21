@@ -1854,39 +1854,20 @@
     "🇺🇸US_393|172KB/s|A004-260618 [ffb6e70a8155]",
     "🇸🇬SG_120|401KB/s|M003-260806 [ffb8ec26f5e0]",
     "🇸🇬SG_106|167KB/s|M003-260806 [ffc921f8fb28]",
-    "乌克兰(mibei77.com 米贝节点分享) (4) #2",
-    "CA加拿大(mibei77.com 米贝节点分享) (33) #2",
     "DE德国(mibei77.com 米贝节点分享) (10) #2",
     "DE德国(mibei77.com 米贝节点分享) (16) #2",
     "GB英国(mibei77.com 米贝节点分享) (2) #2",
     "KR韩国(mibei77.com 米贝节点分享) (3)",
-    "MX墨西哥(mibei77.com 米贝节点分享)",
-    "US美国(mibei77.com 米贝节点分享) (44) #2",
-    "US美国(mibei77.com 米贝节点分享) (51) #2",
     "US美国(mibei77.com 米贝节点分享) (78)",
     "US美国(mibei77.com 米贝节点分享) (79)",
-    "US美国(mibei77.com 米贝节点分享) (81)",
-    "US美国(mibei77.com 米贝节点分享) (83)",
     "US美国(mibei77.com 米贝节点分享) (85)",
+    "US美国(mibei77.com 米贝节点分享) (94)",
+    "US美国(mibei77.com 米贝节点分享) (111)",
+    "US美国(mibei77.com 米贝节点分享) (121)",
+    "US美国(mibei77.com 米贝节点分享) (134)",
     "US美国(mibei77.com 米贝节点分享) (88)",
     "US美国(mibei77.com 米贝节点分享) (93)",
-    "US美国(mibei77.com 米贝节点分享) (94)",
-    "US美国(mibei77.com 米贝节点分享) (99)",
-    "US美国(mibei77.com 米贝节点分享) (106)",
-    "US美国(mibei77.com 米贝节点分享) (110)",
-    "US美国(mibei77.com 米贝节点分享) (111)",
-    "US美国(mibei77.com 米贝节点分享) (114)",
-    "US美国(mibei77.com 米贝节点分享) (116)",
-    "US美国(mibei77.com 米贝节点分享) (117)",
-    "US美国(mibei77.com 米贝节点分享) (119)",
-    "US美国(mibei77.com 米贝节点分享) (121)",
-    "US美国(mibei77.com 米贝节点分享) (125)",
-    "US美国(mibei77.com 米贝节点分享) (126)",
-    "US美国(mibei77.com 米贝节点分享) (129)",
-    "US美国(mibei77.com 米贝节点分享) (131)",
-    "US美国(mibei77.com 米贝节点分享) (133)",
-    "US美国(mibei77.com 米贝节点分享) (134)",
-    "意大利(mibei77.com 米贝节点分享) (8)"
+    "US美国(mibei77.com 米贝节点分享) (114)"
    ],
    "default": "AUTO",
    "interrupt_exist_connections": false
@@ -26832,27 +26813,6 @@
    }
   },
   {
-   "tag": "乌克兰(mibei77.com 米贝节点分享) (4) #2",
-   "server": "178.93.212.18",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "CA加拿大(mibei77.com 米贝节点分享) (33) #2",
-   "server": "173.232.182.60",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
    "tag": "DE德国(mibei77.com 米贝节点分享) (10) #2",
    "server": "64.204.147.79",
    "server_port": 52014,
@@ -26936,40 +26896,6 @@
    }
   },
   {
-   "tag": "MX墨西哥(mibei77.com 米贝节点分享)",
-   "server": "151.242.20.18",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (44) #2",
-   "server": "173.232.182.6",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (51) #2",
-   "server": "173.232.182.87",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
    "tag": "US美国(mibei77.com 米贝节点分享) (78)",
    "server": "76.9.109.79",
    "server_port": 52014,
@@ -27004,32 +26930,6 @@
    }
   },
   {
-   "tag": "US美国(mibei77.com 米贝节点分享) (81)",
-   "server": "76.9.109.69",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (83)",
-   "server": "173.232.182.152",
-   "server_port": 1270,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
    "tag": "US美国(mibei77.com 米贝节点分享) (85)",
    "server": "173.232.182.7",
    "server_port": 52014,
@@ -27051,27 +26951,6 @@
    }
   },
   {
-   "tag": "US美国(mibei77.com 米贝节点分享) (88)",
-   "server": "173.232.182.26",
-   "server_port": 1270,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (93)",
-   "server": "76.9.109.45",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
    "tag": "US美国(mibei77.com 米贝节点分享) (94)",
    "server": "173.232.182.79",
    "server_port": 52014,
@@ -27090,45 +26969,6 @@
      "public_key": "JUkCK2CiHZ92Em3r49FEwQ8HXflDOnPXYWnrSmDG22s",
      "short_id": "d4b7e8c1a9f2b3e5"
     }
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (99)",
-   "server": "176.126.194.24",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (106)",
-   "server": "173.232.182.132",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (110)",
-   "server": "173.232.182.98",
-   "server_port": 1270,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
    }
   },
   {
@@ -27153,48 +26993,6 @@
    }
   },
   {
-   "tag": "US美国(mibei77.com 米贝节点分享) (114)",
-   "server": "40.27.216.45",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (116)",
-   "server": "40.27.216.26",
-   "server_port": 1270,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (117)",
-   "server": "40.27.216.18",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (119)",
-   "server": "173.232.182.15",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
    "tag": "US美国(mibei77.com 米贝节点分享) (121)",
    "server": "40.27.216.34",
    "server_port": 52014,
@@ -27216,66 +27014,6 @@
    }
   },
   {
-   "tag": "US美国(mibei77.com 米贝节点分享) (125)",
-   "server": "76.9.109.53",
-   "server_port": 1270,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (126)",
-   "server": "173.232.182.150",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (129)",
-   "server": "76.9.109.27",
-   "server_port": 19999,
-   "type": "shadowsocks",
-   "method": "aes-256-gcm",
-   "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (131)",
-   "server": "173.232.182.159",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
-   "tag": "US美国(mibei77.com 米贝节点分享) (133)",
-   "server": "173.232.182.69",
-   "server_port": 11371,
-   "type": "vmess",
-   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
-   "alter_id": 0,
-   "security": "auto",
-   "tls": {
-    "enabled": true,
-    "server_name": "xmfhlpy.com"
-   }
-  },
-  {
    "tag": "US美国(mibei77.com 米贝节点分享) (134)",
    "server": "18.66.102.11",
    "server_port": 443,
@@ -27294,8 +27032,47 @@
    }
   },
   {
-   "tag": "意大利(mibei77.com 米贝节点分享) (8)",
-   "server": "202.50.253.106",
+   "tag": "US美国(mibei77.com 米贝节点分享) (88)",
+   "server": "saas.sin.fan",
+   "server_port": 443,
+   "type": "vless",
+   "uuid": "d37de7be-856f-42f4-878c-2690d6a1de89",
+   "tls": {
+    "enabled": true,
+    "server_name": "21646cee.kendo.ccwu.cc",
+    "utls": {
+     "enabled": true,
+     "fingerprint": "chrome"
+    }
+   },
+   "transport": {
+    "type": "ws",
+    "path": "/",
+    "headers": {
+     "Host": "21646cee.kendo.ccwu.cc"
+    }
+   }
+  },
+  {
+   "tag": "US美国(mibei77.com 米贝节点分享) (93)",
+   "server": "173.232.182.177",
+   "server_port": 11371,
+   "type": "vmess",
+   "uuid": "5c040f1d-45db-43bd-8d46-e4950e433735",
+   "alter_id": 0,
+   "security": "auto",
+   "tls": {
+    "enabled": true,
+    "server_name": "xmfhlpy.com",
+    "utls": {
+     "enabled": true,
+     "fingerprint": "chrome"
+    }
+   }
+  },
+  {
+   "tag": "US美国(mibei77.com 米贝节点分享) (114)",
+   "server": "76.9.109.61",
    "server_port": 52014,
    "type": "vless",
    "uuid": "652c1a22-1b2a-42f0-8b01-16de5ca99da3",
