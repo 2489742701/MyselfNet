@@ -589,19 +589,16 @@ def write_outputs(outdir: Path, uris: list[str], clash_proxies: list[dict],
 
 
 # ---------------------------------------------------------------- 主流程
-def main() -> int:
-    ap = argparse.ArgumentParser(description="免费节点自动抓取")
-    ap.add_argument("--days", type=int, default=5, help="论坛文章回溯天数 (默认5)")
-    ap.add_argument("--max-articles", type=int, default=2, help="每日节点帖最多抓几篇 (默认2)")
-    ap.add_argument("--outdir", default="output", help="输出目录")
-    args = ap.parse_args()
-
+def run_fetch(days: int = 5, max_articles: int = 2, outdir: str = "output") -> dict:
+    """执行一次完整抓取并写出 output/ 文件, 返回统计。可被 GUI/打包程序直接调用。"""
+    global TODAY
+    TODAY = dt.date.today()
     session = requests.Session()
     stats = {
         "apis_github": fetch_source_apis(session),
-        "freeclashnode": fetch_source_fcn(session, args.max_articles, args.days),
+        "freeclashnode": fetch_source_fcn(session, max_articles, days),
         "alvin9999_wiki": fetch_source_wiki(session),
-        "mibei77": fetch_source_mibei(session, args.max_articles, args.days),
+        "mibei77": fetch_source_mibei(session, max_articles, days),
         "pawdroid": fetch_source_pawdroid(session),
     }
 
@@ -617,9 +614,22 @@ def main() -> int:
     clash_proxies, clash_names = merge_clash(all_clash)
     sb_outs, sb_tags = merge_singbox(all_sb)
 
-    write_outputs(Path(args.outdir), uris, clash_proxies, clash_names, sb_outs, sb_tags, stats)
+    write_outputs(Path(outdir), uris, clash_proxies, clash_names, sb_outs, sb_tags, stats)
+    stats["_total_uris"] = len(uris)
+    stats["_clash_nodes"] = len(clash_proxies)
+    stats["_sb_outbounds"] = len(sb_outs)
+    return stats
 
-    if not uris and not clash_proxies and not sb_outs:
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="免费节点自动抓取")
+    ap.add_argument("--days", type=int, default=5, help="论坛文章回溯天数 (默认5)")
+    ap.add_argument("--max-articles", type=int, default=2, help="每日节点帖最多抓几篇 (默认2)")
+    ap.add_argument("--outdir", default="output", help="输出目录")
+    args = ap.parse_args()
+
+    stats = run_fetch(days=args.days, max_articles=args.max_articles, outdir=args.outdir)
+    if not stats.get("_total_uris") and not stats.get("_clash_nodes") and not stats.get("_sb_outbounds"):
         log("!! 所有源均未获取到节点 — 以退出码 1 结束 (便于 CI 报警)")
         return 1
     return 0

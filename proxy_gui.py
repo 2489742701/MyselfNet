@@ -33,6 +33,7 @@ from proxy_common import (
     MIXED_PORT, ROOT, RUNTIME, RESULT_FILE, BEST_FILE, core_running, get_system_proxy,
     load_proxies, load_state, log, set_group, set_system_proxy, start_core, stop_core,
     check_google_via_proxy, apply_config, write_config, api_get, add_custom_routes,
+    proxy_identity, run_fetch, data_age_hours, save_state,
 )
 import smart_tools
 
@@ -65,7 +66,7 @@ OK_MS = 2500
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("免费节点代理管家")
+        self.title("windoworld 代理管家")
         self.geometry("980x700")
         self.minsize(900, 620)
         self.configure(bg=BG)
@@ -73,10 +74,45 @@ class App(tk.Tk):
         self._busy = False
         self._procs: list[subprocess.Popen] = []
         self._selected_node = ""
+        self._scheduler = None
         self._build()
         self.after(120, self._poll_queue)
         self.after(200, self.refresh_status)
+        self.after(600, self._startup_auto)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    # ------------------------------------------------------------ 启动自动化
+    def _startup_auto(self):
+        """启动时全自动: 数据过期就抓取 → 自动启动核心走最优线路 → 定时任务。"""
+        def work():
+            try:
+                from auto_tasks import AutoScheduler, ensure_fresh
+                fetched = ensure_fresh()
+                if fetched:
+                    self._q.put(("log", "✓ 启动时已自动抓取最新节点"))
+                    self._q.put(("nodes", None))
+                    self._q.put(("status", None))
+                # 自动启动核心 (只开本机端口, 不动系统代理)
+                if not core_running():
+                    proxies = load_proxies()
+                    if proxies:
+                        st = load_state()
+                        names = [p["name"] for p in proxies]
+                        best = st.get("best") if st.get("best") in names else names[0]
+                        write_config(proxies, best)
+                        if apply_config():
+                            set_group("BEST", best)
+                            set_group("PROXY", "BEST")
+                            self._q.put(("log", f"✓ 已自动启动代理 127.0.0.1:{MIXED_PORT}  线路: {best}"))
+                        else:
+                            self._q.put(("log", "!! 自动启动核心失败"))
+                self._scheduler = AutoScheduler(log_fn=lambda m: self._q.put(("log", m)))
+                self._scheduler.start()
+                self._q.put(("log", "自动任务已启动: 每天 08:00 抓取, 每 6 小时测速"))
+                self._q.put(("status", None))
+            except Exception as e:
+                self._q.put(("log", f"自动任务启动失败: {type(e).__name__}: {e}"))
+        threading.Thread(target=work, daemon=True, name="startup-auto").start()
 
     # ------------------------------------------------------------ 构建界面
     def _build(self):
@@ -320,7 +356,11 @@ class App(tk.Tk):
                  bg=PANEL, fg=MUTED).pack(side="right", padx=8)
 
     def _fill_nodes(self):
-        """按延迟从低到高排序填入列表; 只显示能连通的节点, 并按延迟分段着色。"""
+        """按延迟从低到高排序填入列表; 只显示能连通的节点, 并按延迟分段着色。
+
+        匹配用节点身份 (协议+服务器+端口+凭据), 不用名称 —— 名称会随抓取批次变
+        (例如 [uriN] 后缀), 按名称匹配会出现"测速有结果但列表空"的情况。
+        """
         q = self.ent_search.get().strip().lower()
         rows: list[dict] = []
         try:
@@ -329,11 +369,12 @@ class App(tk.Tk):
         except Exception:
             rows = []
 
-        # 本地已有节点名集合 (测速结果里的节点可能已被新一批覆盖)
         try:
-            local_names = {p["name"] for p in load_proxies()}
+            local = load_proxies()
         except Exception:
-            local_names = set()
+            local = []
+        idents = {proxy_identity(p): p for p in local}
+        by_name = {p["name"]: p for p in local}
 
         def best_delay(r):
             ds = [x for x in (r.get("delay_G"), r.get("delay_H")) if x]
@@ -349,15 +390,24 @@ class App(tk.Tk):
         self.tree.delete(*self.tree.get_children())
         self._node_map.clear()
         shown = 0
+        seen_id: set[str] = set()
         for r in rows:
-            name = r.get("name", "")
-            if name not in local_names:      # 本地已无该节点, 跳过
+            # 先按身份匹配; 旧结果没有 id 时退回按名称匹配
+            p = idents.get(r.get("id") or "")
+            if p is None:
+                p = by_name.get(r.get("name", ""))
+            if p is None:
+                continue                     # 本地已无该节点, 跳过
+            name = p["name"]
+            ident = proxy_identity(p)
+            if ident in seen_id:
                 continue
+            seen_id.add(ident)
             if q and q not in name.lower():
                 continue
             d = best_delay(r)
             if d >= 10**9:
-                continue                      # 没有有效延迟 = 连不上, 不显示
+                continue                     # 没有有效延迟 = 连不上, 不显示
             iid = f"n{shown}"
             tags = r.get("tags") or []
             site = "谷歌+GitHub" if len(tags) == 2 else ("谷歌" if "G" in tags else "GitHub")
@@ -427,6 +477,8 @@ class App(tk.Tk):
                     self._set_busy(payload)
                 elif kind == "apps":
                     self._render_apps()
+                elif kind == "nodes":
+                    self._fill_nodes()
                 elif kind == "dl":
                     done, total, speed = payload
                     if total:
@@ -638,7 +690,7 @@ class App(tk.Tk):
             self.lbl_test.config(text="正在取消…")
 
     def on_fetch(self):
-        """后台抓取最新节点 (fetch_nodes.py), 完成后自动刷新列表。"""
+        """后台抓取最新节点 (进程内调用 fetch_nodes, 打包后也可用), 完成后自动刷新列表。"""
         if getattr(self, "_fetch_running", False):
             return
         self._fetch_running = True
@@ -646,18 +698,11 @@ class App(tk.Tk):
         def work():
             try:
                 self._q.put(("log", "开始抓取节点…"))
-                proc = subprocess.Popen([sys.executable, str(ROOT / "fetch_nodes.py"),
-                                         "--days", "5", "--max-articles", "2"],
-                                        cwd=str(ROOT), stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, text=True,
-                                        encoding="utf-8", errors="replace",
-                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                self._procs.append(proc)
-                for line in proc.stdout:
-                    self._q.put(("log", line))
-                proc.wait()
-                self._q.put(("log", "抓取结束"))
-                self._q.put(("apps", None))
+                from fetch_nodes import run_fetch
+                stats = run_fetch(days=5, max_articles=2, outdir="output")
+                n = stats.get("_total_uris", 0)
+                self._q.put(("log", f"抓取完成: {n} 个 URI / {stats.get('_clash_nodes', 0)} 个 Clash 节点"))
+                self._q.put(("nodes", None))
             except Exception as e:
                 self._q.put(("log", f"!! 抓取异常: {type(e).__name__}: {e}"))
             finally:
@@ -732,6 +777,11 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def on_close(self):
+        if self._scheduler:
+            try:
+                self._scheduler.stop()
+            except Exception:
+                pass
         for p in self._procs:
             try:
                 p.kill()

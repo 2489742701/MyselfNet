@@ -34,7 +34,9 @@ try:
 except Exception:
     pass
 
-ROOT = Path(__file__).resolve().parent
+# 打包成 exe 后 (PyInstaller) __file__ 在临时/内部目录, 可写数据要放在 exe 旁边
+ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parent)
 _IS_WIN = sys.platform == "win32"
 CORE_NAME = "mihomo.exe" if _IS_WIN else "mihomo"
 CORE_EXE = ROOT / "core" / CORE_NAME
@@ -49,6 +51,8 @@ NODES_FILE = ROOT / "output" / "nodes.txt"
 CLASH_FILE = ROOT / "output" / "clash.yaml"
 URI_CACHE = RUNTIME / "uri_proxies.json"
 CUSTOM_FILE = RUNTIME / "custom_routes.json"
+DEAD_FILE = RUNTIME / "dead_nodes.json"
+REPORT_FILE = ROOT / "output" / "report.json"
 
 MIXED_PORT = 7890          # 给本机程序用的代理端口 (HTTP+SOCKS)
 CONTROLLER_PORT = 9090     # mihomo 控制 API
@@ -268,6 +272,93 @@ def add_custom_routes(text: str) -> tuple[int, int]:
     return added, failed
 
 
+def load_dead() -> dict:
+    """读取已判定失效的节点记录 (带时间戳, 定期清理)。"""
+    if not DEAD_FILE.exists():
+        return {}
+    try:
+        d = json.loads(DEAD_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_dead(dead: dict) -> None:
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    DEAD_FILE.write_text(json.dumps(dead, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def mark_dead(identities: list[str], ttl_hours: int = 24) -> int:
+    """把测速判定连不上的节点记入失效表 (TTL 内从列表/配置中剔除)。"""
+    dead = load_dead()
+    now = time.time()
+    added = 0
+    for k in identities:
+        if k and k not in dead:
+            added += 1
+        if k:
+            dead[k] = now
+    # 清理超过 ttl 的旧记录
+    dead = {k: v for k, v in dead.items() if now - v < ttl_hours * 3600}
+    save_dead(dead)
+    return added
+
+
+def prune_dead(proxies: list[dict]) -> tuple[list[dict], int]:
+    """按失效表剔除节点, 返回 (剩余节点, 剔除数)。
+
+    失效表按节点身份 (协议+服务器+端口+凭据) 记录, 不按名称 —— 名称会随抓取批次
+    变化 (如 [uriN] 后缀), 按名称记会误删或漏删。
+    """
+    dead = load_dead()
+    if not dead:
+        return proxies, 0
+    keep = []
+    for p in proxies:
+        key = proxy_identity(p)
+        if key in dead:
+            continue
+        keep.append(p)
+    return keep, len(proxies) - len(keep)
+
+
+def proxy_identity(p: dict) -> str:
+    """节点的稳定身份标识 (跨抓取批次不变)。"""
+    t, server, port, cred = _proxy_key(p)
+    return f"{t}|{server}|{port}|{cred}"
+
+
+def run_fetch(timeout: int = 600) -> tuple[bool, str]:
+    """调用 fetch_nodes.py 抓取最新节点 (自动任务用), 返回 (成功, 摘要)。"""
+    import subprocess as _sp
+    script = ROOT / "fetch_nodes.py"
+    if not script.exists():
+        return False, "fetch_nodes.py 不存在"
+    try:
+        r = _sp.run([sys.executable, str(script), "--days", "5", "--max-articles", "2"],
+                    cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=timeout,
+                    creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+        tail = (r.stdout or "").strip().splitlines()[-3:]
+        return r.returncode == 0, "\n".join(tail)
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
+def data_age_hours() -> float | None:
+    """output 数据距现在多少小时 (None = 没有数据)。"""
+    try:
+        rep = json.loads(REPORT_FILE.read_text(encoding="utf-8"))
+        ts = rep.get("updated_at")
+        if not ts:
+            return None
+        import datetime as _dt
+        t = _dt.datetime.fromisoformat(ts)
+        return (_dt.datetime.now() - t).total_seconds() / 3600
+    except Exception:
+        return None
+
+
 def load_proxies(use_cache: bool = True) -> list[dict]:
     """合并 output/clash.yaml 与 nodes.txt 转换结果, 返回去重后的节点列表。"""
     proxies: list[dict] = []
@@ -319,6 +410,9 @@ def load_proxies(use_cache: bool = True) -> list[dict]:
     except Exception as e:
         log(f"URI 转换补全失败: {e}")
 
+    # 剔除已知失效节点 (按身份, 不按名称)
+    proxies, pruned = prune_dead(proxies)
+
     # 名称唯一化 (mihomo 不允许重名)
     names: set[str] = set()
     for i, p in enumerate(proxies):
@@ -329,6 +423,8 @@ def load_proxies(use_cache: bool = True) -> list[dict]:
             n += 1
         names.add(name)
         p["name"] = name
+    if pruned:
+        log(f"已剔除 {pruned} 个失效节点 (剩余 {len(proxies)})")
     return proxies
 
 

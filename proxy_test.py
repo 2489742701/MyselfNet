@@ -32,8 +32,8 @@ import requests
 from proxy_common import (
     BEST_FILE, GOOGLE_TEST_URL, GITHUB_TEST_URL, MIXED_PORT, RESULT_FILE,
     SITE_TAGS_FILE, SPEEDTEST_PORT, SPEED_TEST_URL, TEST_SITES,
-    delay_test, load_proxies, load_state, log, save_state, set_group, start_core,
-    stop_core, write_config,
+    delay_test, load_proxies, load_state, log, mark_dead, proxy_identity,
+    save_state, set_group, start_core, stop_core, write_config,
 )
 
 try:
@@ -43,12 +43,16 @@ except Exception:
 
 
 def test_delay_batch(names: list[str], workers: int, timeout_ms: int,
-                     progress=None, cancel=None) -> list[dict]:
-    """并发测双站点延迟, 返回 [{name, delay_G, delay_H, ok, tags}]。
+                     progress=None, cancel=None,
+                     identities: dict[str, str] | None = None) -> list[dict]:
+    """并发测双站点延迟, 返回 [{name, id, delay_G, delay_H, ok, tags}]。
 
     progress(done_jobs, total_jobs, alive) 用于无阻塞 UI 回调; cancel 是 threading.Event。
+    identities: 名称 → 节点稳定身份 (跨抓取批次不变), 用于按身份匹配结果。
     """
-    results: dict[str, dict] = {n: {"name": n, "delay_G": None, "delay_H": None,
+    identities = identities or {}
+    results: dict[str, dict] = {n: {"name": n, "id": identities.get(n, ""),
+                                    "delay_G": None, "delay_H": None,
                                     "ok": False, "tags": []} for n in names}
     jobs = [(n, tag) for n in names for tag in TEST_SITES]
     total = len(jobs)
@@ -165,12 +169,22 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
 
     t0 = time.time()
     log("== 阶段1: Google / GitHub 双站点延迟测试 ==")
-    results = test_delay_batch(names, workers, timeout_ms, progress=progress, cancel=cancel)
+    idents = {p["name"]: proxy_identity(p) for p in proxies}
+    results = test_delay_batch(names, workers, timeout_ms, progress=progress, cancel=cancel,
+                               identities=idents)
     ok_g = sum(1 for r in results if r["delay_G"])
     ok_h = sum(1 for r in results if r["delay_H"])
     ok_both = sum(1 for r in results if len(r["tags"]) == 2)
     log(f"延迟测试完成: Google 可用 {ok_g}  GitHub 可用 {ok_h}  双站可用 {ok_both}  "
         f"总计 {len(names)}  用时 {time.time() - t0:.0f}s")
+    # 记录失效节点 (连不上 Google 也连不上 GitHub), 后续抓取/列表自动剔除
+    dead_ids = [r["id"] for r in results if not r["ok"] and r.get("id")]
+    if dead_ids:
+        try:
+            mark_dead(dead_ids)
+            log(f"已标记 {len(dead_ids)} 个失效节点 (24 小时内不再使用)")
+        except Exception as e:
+            log(f"标记失效节点失败: {e}")
     if not any(r["ok"] for r in results):
         log("!! 所有节点均不可用 (可能本机网络受限或节点已失效)")
         if alive_only:

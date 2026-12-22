@@ -140,8 +140,10 @@ def _transport(p: dict, q: dict) -> bool:
     elif net in ("http", "h2"):
         p["network"] = "h2"
     elif net == "httpupgrade":
+        # mihomo 的 http-opts.path 要求是列表 (字符串会被拒绝)
         p["network"] = "httpupgrade"
-        p["http-opts"] = {"path": q.get("path", "/")}
+        path = q.get("path") or "/"
+        p["http-opts"] = {"path": path if isinstance(path, list) else [path]}
     elif net in UNSUPPORTED_NET:
         return False
     else:
