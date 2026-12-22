@@ -1,6 +1,6 @@
 {
-  "updated_at": "2026-12-22T06:53:49",
-  "total_uris": 4977,
+  "updated_at": "2026-12-22T19:31:26",
+  "total_uris": 4962,
   "clash_nodes": 3517,
   "singbox_outbounds": 32,
   "sources": {
@@ -35,7 +35,7 @@
       "articles": 2
     },
     "pawdroid": {
-      "uris": 16,
+      "uris": 3,
       "clash": 0,
       "singbox": 0,
       "files": 1,
