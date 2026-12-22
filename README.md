@@ -127,3 +127,11 @@ python uri_to_clash.py --in output/nodes.txt --out runtime/uri_proxies.json
 - 备用地址: https://2489742701.github.io/MyselfNet/
 
 自定义域名 windoworld.localhost.cc 由 localhost.cc 免费二级域名提供, DNS 为 CNAME -> 2489742701.github.io。
+
+
+## 全自动任务 + 桌面打包
+
+- `auto_tasks.py`: 启动时检查数据新鲜度（超过 12 小时自动抓取）；每天 08:00 自动抓取；每 6 小时自动测速选最优。配置在 `runtime/auto_tasks.json`。
+- `windoworld.spec` + `python -m PyInstaller --noconfirm --clean windoworld.spec` → `dist/windoworld/windoworld.exe`（onedir 模式，比单文件稳定）。
+- `release/windoworld/` 是整理好的发布目录：exe + `output/`（节点数据）+ `core/mihomo.exe` + `runtime/`。桌面 `windoworld.bat` 直接启动它。
+- 手动选线路列表按延迟升序，绿(≤1000ms)/黄(≤2500ms)/红(>2500ms)，连不上的节点不显示；测速判定失效的节点写入 `runtime/dead_nodes.json`，24 小时内自动剔除。
