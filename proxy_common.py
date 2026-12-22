@@ -272,8 +272,23 @@ def add_custom_routes(text: str) -> tuple[int, int]:
     return added, failed
 
 
+# 失效判定: 连续失败多少次才真正拉黑 (避免偶发超时误杀好节点)
+DEAD_THRESHOLD = 3
+# 失效记录保留时长 (小时); 超过就自动遗忘, 给节点重新证明自己的机会
+DEAD_TTL_HOURS = 7 * 24
+
+
+def _dead_entry(v) -> dict | None:
+    """兼容旧格式: 旧版直接存时间戳 float, 新版存 {fails, last_fail, first_fail}。"""
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, (int, float)):
+        return {"fails": DEAD_THRESHOLD, "last_fail": float(v), "first_fail": float(v)}
+    return None
+
+
 def load_dead() -> dict:
-    """读取已判定失效的节点记录 (带时间戳, 定期清理)。"""
+    """读取失效表: {节点身份: {fails: 连续失败次数, last_fail, first_fail}}。"""
     if not DEAD_FILE.exists():
         return {}
     try:
@@ -288,35 +303,69 @@ def save_dead(dead: dict) -> None:
     DEAD_FILE.write_text(json.dumps(dead, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def mark_dead(identities: list[str], ttl_hours: int = 24) -> int:
-    """把测速判定连不上的节点记入失效表 (TTL 内从列表/配置中剔除)。"""
+def record_results(results: list[dict]) -> dict:
+    """处理一轮测速结果 (按节点身份), 更新失效表。
+
+    - 测通的节点: 立刻从失效表移除 (恢复可用)
+    - 测不通的节点: 累计连续失败次数; 只有达到 DEAD_THRESHOLD 次才标记失效
+    - 超过 DEAD_TTL_HOURS 没再失败的旧记录自动遗忘
+    """
     dead = load_dead()
     now = time.time()
-    added = 0
-    for k in identities:
-        if k and k not in dead:
-            added += 1
-        if k:
-            dead[k] = now
-    # 清理超过 ttl 的旧记录
-    dead = {k: v for k, v in dead.items() if now - v < ttl_hours * 3600}
+    recovered = 0
+    newly_dead = 0
+    for r in results:
+        ident = r.get("id") or ""
+        if not ident:
+            continue
+        if r.get("ok"):
+            if ident in dead:
+                dead.pop(ident, None)
+                recovered += 1
+            continue
+        e = _dead_entry(dead.get(ident)) or {"fails": 0, "first_fail": now, "last_fail": now}
+        e["fails"] = int(e.get("fails", 0)) + 1
+        e["last_fail"] = now
+        e.setdefault("first_fail", now)
+        if e["fails"] >= DEAD_THRESHOLD and int(dead.get(ident, {}).get("fails", 0)) < DEAD_THRESHOLD:
+            newly_dead += 1
+        dead[ident] = e
+    # 清理过期记录
+    dead = {k: v for k, v in dead.items()
+            if now - float((_dead_entry(v) or {}).get("last_fail", 0)) < DEAD_TTL_HOURS * 3600}
     save_dead(dead)
-    return added
+    return {"recovered": recovered, "newly_dead": newly_dead, "total": len(dead)}
+
+
+def mark_dead(identities: list[str], ttl_hours: int = DEAD_TTL_HOURS) -> int:
+    """兼容旧接口: 直接标记失效 (会按连续失败阈值处理)。"""
+    results = [{"id": k, "ok": False} for k in identities if k]
+    return record_results(results)["newly_dead"]
+
+
+def is_dead(ident: str) -> bool:
+    e = _dead_entry(load_dead().get(ident))
+    return bool(e) and int(e.get("fails", 0)) >= DEAD_THRESHOLD
 
 
 def prune_dead(proxies: list[dict]) -> tuple[list[dict], int]:
-    """按失效表剔除节点, 返回 (剩余节点, 剔除数)。
+    """剔除已确认失效的节点, 返回 (剩余节点, 剔除数)。
 
     失效表按节点身份 (协议+服务器+端口+凭据) 记录, 不按名称 —— 名称会随抓取批次
     变化 (如 [uriN] 后缀), 按名称记会误删或漏删。
+    只有连续失败达到阈值的节点才会被剔除, 好节点始终保留。
     """
     dead = load_dead()
     if not dead:
         return proxies, 0
+    # 只取达到失败阈值的身份, 一次算出集合, 避免逐个读文件
+    dead_ids = {k for k, v in dead.items()
+                if (_dead_entry(v) or {}).get("fails", 0) >= DEAD_THRESHOLD}
+    if not dead_ids:
+        return proxies, 0
     keep = []
     for p in proxies:
-        key = proxy_identity(p)
-        if key in dead:
+        if proxy_identity(p) in dead_ids:
             continue
         keep.append(p)
     return keep, len(proxies) - len(keep)

@@ -177,14 +177,15 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
     ok_both = sum(1 for r in results if len(r["tags"]) == 2)
     log(f"延迟测试完成: Google 可用 {ok_g}  GitHub 可用 {ok_h}  双站可用 {ok_both}  "
         f"总计 {len(names)}  用时 {time.time() - t0:.0f}s")
-    # 记录失效节点 (连不上 Google 也连不上 GitHub), 后续抓取/列表自动剔除
-    dead_ids = [r["id"] for r in results if not r["ok"] and r.get("id")]
-    if dead_ids:
-        try:
-            mark_dead(dead_ids)
-            log(f"已标记 {len(dead_ids)} 个失效节点 (24 小时内不再使用)")
-        except Exception as e:
-            log(f"标记失效节点失败: {e}")
+    # 更新失效表: 测通即恢复; 只有连续失败达到阈值才拉黑 (好节点不会被误删)
+    try:
+        from proxy_common import record_results
+        st_dead = record_results(results)
+        if st_dead["newly_dead"] or st_dead["recovered"]:
+            log(f"失效表更新: 新增拉黑 {st_dead['newly_dead']} 个, 恢复 {st_dead['recovered']} 个, "
+                f"当前拉黑 {st_dead['total']} 个")
+    except Exception as e:
+        log(f"更新失效表失败: {e}")
     if not any(r["ok"] for r in results):
         log("!! 所有节点均不可用 (可能本机网络受限或节点已失效)")
         if alive_only:
