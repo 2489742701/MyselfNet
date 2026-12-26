@@ -1,8 +1,8 @@
 {
-  "updated_at": "2026-12-25T18:54:00",
-  "total_uris": 6630,
-  "clash_nodes": 4193,
-  "singbox_outbounds": 34,
+  "updated_at": "2026-12-26T06:22:21",
+  "total_uris": 6626,
+  "clash_nodes": 4139,
+  "singbox_outbounds": 39,
   "sources": {
     "apis_github": {
       "uris": 3685,
@@ -12,10 +12,10 @@
       "failed": 1
     },
     "freeclashnode": {
-      "uris": 7051,
-      "clash": 6161,
+      "uris": 6579,
+      "clash": 6097,
       "singbox": 60,
-      "files": 19,
+      "files": 21,
       "failed": 0,
       "articles": 2
     },
@@ -27,15 +27,15 @@
       "failed": 0
     },
     "mibei77": {
-      "uris": 344,
-      "clash": 272,
+      "uris": 365,
+      "clash": 305,
       "singbox": 0,
       "files": 4,
       "failed": 0,
       "articles": 2
     },
     "pawdroid": {
-      "uris": 11,
+      "uris": 20,
       "clash": 0,
       "singbox": 0,
       "files": 1,
