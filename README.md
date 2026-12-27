@@ -73,14 +73,32 @@ python fetch_nodes.py --days 10 --max-articles 3 --outdir output
 
 | 文件 | 作用 |
 |---|---|
-| `proxy_gui.py` / `启动代理管家.bat` | 桌面图形界面（tkinter，无需额外依赖） |
-| `proxy_common.py` | 公共层：mihomo 核心管理、配置生成、系统代理备份/恢复、mihomo API |
-| `proxy_test.py` | 批量测 Google 延迟 + 下载测速，选出最优线路写入 `runtime/best.json` |
+| `windoworld_gui.py` | **桌面图形界面（PySide6）**，当前主界面，打包为 `windoworld.exe` |
+| `windoworld_cli.py` | 命令行版（`windoworld-cli`），与 GUI 共用同一套后端逻辑 |
+| `proxy_gui.py` / `启动代理管家.bat` | 旧版 tkinter 界面（保留备用，与 GUI 行为已对齐） |
+| `proxy_common.py` | 公共层：mihomo 核心管理、配置生成、系统代理备份/恢复、mihomo API、线路挂载 |
+| `proxy_test.py` | 批量测 Google/GitHub 延迟 + 下载测速，选出最优线路并挂载 |
+| `auto_tasks.py` | 全自动任务：定时抓取节点、定时测速并顶替线路 |
 | `proxy_on.py` | 启动代理（默认只开 `127.0.0.1:7890`；`--system` 才开全局；`--off` 关全局） |
 | `proxy_off.py` | 关系统代理 + 停核心 |
 | `smart_tools.py` | 智能模式：应用启动器（只让该应用走代理）、代理下载器（断点续传+自动重试） |
 | `uri_to_clash.py` | 把 `nodes.txt` 的 URI 转成 Clash 节点，补齐 clash.yaml 缺的 hysteria2/reality/xhttp/wireguard 等 |
+| `selftest_mount.py` | 自检脚本：校验挂载语义、选线规则、状态迁移（45 项断言） |
 | `core/mihomo.exe` | 代理核心（首次自动从镜像下载） |
+
+### 线路「真源」规则（重要）
+
+状态文件 `runtime/state.json` 里有两个**互不覆盖**的字段，这是整套逻辑的地基：
+
+| 字段 | 含义 | 谁来写 |
+|---|---|---|
+| `best` / `best_*` | **最新一轮测速**选出的最优线路 | 只有测速结果能写 |
+| `route` / `route_*` | **实际正在跑**的那条线路 | 手动选线 / 测速挂载 / 启动对齐 |
+
+- **手动选线只写 `route`，绝不写 `best`**：手动选过之后，下一轮测速仍然能选出新的最优。
+- **「重新测速」= 新的顶替旧的**：测完一律以结果文件里最新选出的最优重新挂载到 BEST/PROXY，不看上一轮挂的是哪条。
+- **启动时对齐**：如果最新一轮结果还没挂载过，就用新结果顶替旧线路；已经挂载过则保留用户当前线路（核心与记录不一致时恢复用户线路，恢复失败才回落最新最优）。
+- 手动选的线路会在状态里记 `manual: true`，自动挂载会把它清掉 —— 这样「用户手动选的」不会被自动流程悄悄冲掉。
 
 ### 界面按钮
 
@@ -114,7 +132,20 @@ python smart_tools.py --download https://example.com/a.zip
 python uri_to_clash.py --in output/nodes.txt --out runtime/uri_proxies.json
 ```
 
-> 说明：当前免费节点对 Google 的可用率不高（实测约 1%~10%，随线路和时段波动），所以测速选优很有必要；`runtime/best.json` 会记录当前最优线路，`proxy_on.py` 启动时优先使用它。
+> 说明：当前免费节点对 Google 的可用率不高（实测约 1%~10%，随线路和时段波动），所以测速选优很有必要；`runtime/speedtest_results.json` 记录最新一轮测速结果，`runtime/state.json` 记录 `best`（最新最优）与 `route`（实际生效线路）。
+
+### 命令行版（windoworld-cli）
+
+```bash
+windoworld-cli status                # 查看核心状态 / 当前线路 / 最新最优
+windoworld-cli start                 # 启动核心并走最优线路
+windoworld-cli start --system        # 同时开启系统全局代理
+windoworld-cli test                  # 全量测速 + 挂载最优
+windoworld-cli route list            # 列出可选线路
+windoworld-cli route use <序号|名称> # 手动切线（只改 route，不污染 best）
+windoworld-cli fetch                 # 抓取最新节点
+windoworld-cli stop                  # 关系统代理 + 停核心
+```
 
 ## 免责声明
 
@@ -132,6 +163,9 @@ python uri_to_clash.py --in output/nodes.txt --out runtime/uri_proxies.json
 ## 全自动任务 + 桌面打包
 
 - `auto_tasks.py`: 启动时检查数据新鲜度（超过 12 小时自动抓取）；每天 08:00 自动抓取；每 6 小时自动测速选最优。配置在 `runtime/auto_tasks.json`。
-- `windoworld.spec` + `python -m PyInstaller --noconfirm --clean windoworld.spec` → `dist/windoworld/windoworld.exe`（onedir 模式，比单文件稳定）。
+- `windoworld_gui.spec`（桌面版，PySide6）+ `python -m PyInstaller --noconfirm --clean windoworld_gui.spec` → `dist/windoworld/windoworld.exe`（onedir 模式，比单文件稳定）。
+- `windoworld_cli.spec` → `dist/windoworld-cli/windoworld-cli.exe`（命令行版，与 GUI 共用后端）。
+- `windoworld.spec` 是旧 tkinter 界面的打包配置（保留备用）。
+- `python selftest_mount.py` → 自检 45 项，验证挂载语义 / 选线规则 / 状态迁移，改完代码先跑它。
 - `release/windoworld/` 是整理好的发布目录：exe + `output/`（节点数据）+ `core/mihomo.exe` + `runtime/`。桌面 `windoworld.bat` 直接启动它。
 - 手动选线路列表按延迟升序，绿(≤1000ms)/黄(≤2500ms)/红(>2500ms)，连不上的节点不显示；测速判定失效的节点写入 `runtime/dead_nodes.json`，24 小时内自动剔除。

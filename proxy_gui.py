@@ -30,7 +30,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from proxy_common import (
-    MIXED_PORT, ROOT, RUNTIME, RESULT_FILE, BEST_FILE, core_running, get_system_proxy,
+    MIXED_PORT, ROOT, RUNTIME, RESULT_FILE, BEST_FILE, as_delay, core_running,
+    get_system_proxy,
     load_proxies, load_state, log, set_group, set_system_proxy, start_core, stop_core,
     check_google_via_proxy, apply_config, write_config, api_get, add_custom_routes,
     proxy_identity, run_fetch, data_age_hours, save_state,
@@ -182,6 +183,21 @@ class App(tk.Tk):
         self._build_smart()
         self._build_route()
         self._build_log()
+
+        # 底部: 系统集成 (快捷方式 / 开机自启), 只在桌面端出现
+        foot = tk.Frame(self, bg=BG)
+        foot.pack(fill="x", padx=18, pady=(0, 10))
+        self.var_autostart = tk.BooleanVar(value=False)
+        self.chk_autostart = tk.Checkbutton(
+            foot, text="开机自启", variable=self.var_autostart,
+            command=self.on_toggle_autostart, font=FONT_S, bg=BG, fg=FG,
+            selectcolor=PANEL2, activebackground=BG, activeforeground=FG,
+            bd=0, highlightthickness=0, cursor="hand2")
+        self.chk_autostart.pack(side="left")
+        self._btn(foot, "🖥 桌面快捷方式", self.on_make_shortcut, PANEL2).pack(side="left", padx=10)
+        self.lbl_app = tk.Label(foot, text="", font=FONT_S, bg=BG, fg=MUTED)
+        self.lbl_app.pack(side="right")
+        self._refresh_app_status()
 
     def _btn(self, parent, text, cmd, color, fg=FG):
         b = tk.Button(parent, text=text, command=cmd, bg=color, fg=fg, font=FONT_B,
@@ -377,12 +393,14 @@ class App(tk.Tk):
         by_name = {p["name"]: p for p in local}
 
         def best_delay(r):
-            ds = [x for x in (r.get("delay_G"), r.get("delay_H")) if x]
+            ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
+            ds = [x for x in ds if x is not None]
             return min(ds) if ds else 10**9
 
         # 排序: 双站可用优先, 然后按最低延迟升序
         def sort_key(r):
-            both = 1 if (r.get("delay_G") and r.get("delay_H")) else 0
+            dg, dh = as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))
+            both = 1 if (dg is not None and dh is not None) else 0
             return (-both, best_delay(r))
 
         rows.sort(key=sort_key)
@@ -438,11 +456,13 @@ class App(tk.Tk):
 
         def work():
             ok = set_group("BEST", name) and set_group("PROXY", "BEST")
-            st = load_state()
-            st["best"] = name
-            st["manual"] = True
             from proxy_common import save_state
-            save_state(st)
+            # 手动选线只改 route (实际生效的线路), **不动 best** ——
+            # best 是"最新一轮测速选出的最优", 覆盖它会让下一轮测速选不出新最优。
+            # 只写具体字段: 传整份快照会把读到的旧值一起写回, 覆盖别的进程
+            # 刚写的字段 (比如测速刚写进去的 best_*)。
+            save_state({"route": name, "manual": True,
+                        "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
             self._q.put(("log", f"{'✓' if ok else '✗'} 切换线路: {name}"))
             self._q.put(("status", None))
         threading.Thread(target=work, daemon=True).start()
@@ -500,6 +520,8 @@ class App(tk.Tk):
                     self.lbl_google.config(
                         text=("✓ Google 可达" if payload else "✗ Google 不可达"),
                         fg=GREEN if payload else RED)
+                elif kind == "appstatus":
+                    self._refresh_app_status()
         except queue.Empty:
             pass
         self.after(120, self._poll_queue)
@@ -530,7 +552,8 @@ class App(tk.Tk):
         tag_txt = f" [{'/'.join(tags)}]" if tags else ""
         self.lbl_route.config(text=f"当前线路: {best}{tag_txt}")
         parts = []
-        dg, dh = st.get("best_delay_G"), st.get("best_delay_H")
+        dg = as_delay(st.get("best_delay_G"))
+        dh = as_delay(st.get("best_delay_H"))
         if dg:
             parts.append(f"谷歌 {dg}ms")
         if dh:
@@ -551,6 +574,56 @@ class App(tk.Tk):
             self.lbl_google.config(text="", fg=MUTED)
     # 队列统一由 _poll_queue 处理
 
+    # ------------------------------------------------------------ 系统集成
+    def _refresh_app_status(self):
+        """刷新底部状态: 运行方式 + 开机自启 + 快捷方式。"""
+        try:
+            import app_launcher
+            st = app_launcher.status()
+            self.var_autostart.set(bool(st["autostart"]))
+            mode = "安装版" if st["mode"] == "exe" else "源码运行"
+            has_sc = (app_launcher.desktop_dir() / f"{app_launcher.APP_NAME}.lnk").exists()
+            self.lbl_app.config(
+                text=f"{mode} · 桌面快捷方式{'已创建' if has_sc else '未创建'}")
+        except Exception as e:
+            self.lbl_app.config(text=f"系统集成不可用: {type(e).__name__}")
+
+    def on_toggle_autostart(self):
+        """勾选即写/删注册表 Run 项。"""
+        want = bool(self.var_autostart.get())
+
+        def work():
+            try:
+                import app_launcher
+                info = app_launcher.apply_actions(autostart=want)
+                if info.get("installed"):
+                    self._q.put(("log", f"✓ 已安装到: {info['installed']}"))
+                cmd = app_launcher.autostart_command()
+                self._q.put(("log", f"✓ 开机自启已{'开启' if want else '关闭'}: {cmd}"))
+            except Exception as e:
+                self._q.put(("log", f"!! 设置开机自启失败: {type(e).__name__}: {e}"))
+            finally:
+                self._q.put(("appstatus", None))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_make_shortcut(self):
+        """创建桌面 + 开始菜单快捷方式。"""
+        def work():
+            try:
+                import app_launcher
+                info = app_launcher.apply_actions(shortcut=True, start_menu=True)
+                if info.get("installed"):
+                    self._q.put(("log", f"✓ 已安装到: {info['installed']}"))
+                desk = info["desktop"]
+                self._q.put(("log", f"✓ 桌面快捷方式已创建: {desk}"))
+                self._q.put(("msg", f"快捷方式已创建：\n{desk}\n\n可在桌面双击启动。"))
+            except Exception as e:
+                self._q.put(("log", f"!! 创建快捷方式失败: {type(e).__name__}: {e}"))
+                self._q.put(("msg", f"创建快捷方式失败：{e}"))
+            finally:
+                self._q.put(("appstatus", None))
+        threading.Thread(target=work, daemon=True).start()
+
     # ------------------------------------------------------------ 按钮动作
     def _run_bg(self, fn, *args):
         def wrap():
@@ -570,15 +643,33 @@ class App(tk.Tk):
             if not proxies:
                 self._q.put(("msg", "没有可用节点，先运行 python fetch_nodes.py 抓取节点"))
                 return
-            st = load_state()
             names = [p["name"] for p in proxies]
-            best = st.get("best") if st.get("best") in names else names[0]
+            # 启动线路的选择顺序与新 GUI / CLI 一致 (同一个函数, 不各写一份):
+            # 最新一轮测速结果未挂载 → 用它; 否则用户线路 → best → 第一个节点。
+            from proxy_test import resolve_start_route
+            best, pend_id = resolve_start_route(names)
+            if not best:
+                best = names[0]
             write_config(proxies, best)
             if not apply_config():
                 self._q.put(("log", "!! 核心启动失败"))
                 return
-            set_group("BEST", best)
-            set_group("PROXY", "BEST")
+            # set_group 的返回值不能忽略 —— 核心拒绝时必须让用户知道
+            if not set_group("BEST", best):
+                self._q.put(("log", f"!! 核心拒绝了线路切换: {best}"))
+            elif not set_group("PROXY", "BEST"):
+                self._q.put(("log", "!! 核心拒绝了 PROXY → BEST 切换"))
+            else:
+                # 本轮测速结果在这一刻才真正生效 → 标记"已挂载"
+                if pend_id:
+                    try:
+                        from proxy_test import read_latest_result
+                        data, _b, rid = read_latest_result()
+                        if rid and rid == pend_id:
+                            from proxy_common import mark_mounted
+                            mark_mounted(str(data.get("updated_at") or ""), best, rid)
+                    except Exception:
+                        pass
             # 双站点校验; 当前线路不通时自动换下一条可用线路
             from proxy_common import check_github_via_proxy
             ok_g = check_google_via_proxy(MIXED_PORT)
@@ -600,10 +691,11 @@ class App(tk.Tk):
                     ok_h = check_github_via_proxy(MIXED_PORT)
                     if ok_g and ok_h:
                         best = r["name"]
-                        st = load_state()
-                        st["best"] = best
-                        st["best_tags"] = r.get("tags") or []
-                        save_state(st)
+                        # 这里选出的线路是"实际生效的线路" → 写 route,
+                        # 不写 best (best 归测速结果管)。
+                        save_state({"route": best, "manual": False,
+                                    "route_tags": r.get("tags") or [],
+                                    "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
                         break
             ok_g = check_google_via_proxy(MIXED_PORT)
             ok_h = check_github_via_proxy(MIXED_PORT)
@@ -634,14 +726,28 @@ class App(tk.Tk):
         if not proxies:
             self._q.put(("msg", "没有可用节点"))
             return
-        st = load_state()
         names = [p["name"] for p in proxies]
-        best = st.get("best") if st.get("best") in names else names[0]
+        from proxy_test import resolve_start_route
+        best, pend_id = resolve_start_route(names)
+        if not best:
+            best = names[0]
         write_config(proxies, best)
         if not apply_config():
             return
-        set_group("BEST", best)
-        set_group("PROXY", "BEST")
+        if not set_group("BEST", best):
+            self._q.put(("log", f"!! 核心拒绝了线路切换: {best}"))
+        elif not set_group("PROXY", "BEST"):
+            self._q.put(("log", "!! 核心拒绝了 PROXY → BEST 切换"))
+        else:
+            if pend_id:
+                try:
+                    from proxy_test import read_latest_result
+                    data, _b, rid = read_latest_result()
+                    if rid and rid == pend_id:
+                        from proxy_common import mark_mounted
+                        mark_mounted(str(data.get("updated_at") or ""), best, rid)
+                except Exception:
+                    pass
         set_system_proxy(True)
         self._q.put(("log", "✓ 全局代理已开启 (原设置已备份)"))
 
@@ -790,7 +896,15 @@ class App(tk.Tk):
         self.destroy()
 
 
-def main():
+LAUNCHER_FLAGS = ("--install", "--shortcut", "--start-menu", "--autostart", "--status")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    # 打包成 exe 后没有 python 解释器, 系统集成命令复用同一入口
+    if any(a in LAUNCHER_FLAGS for a in argv):
+        import app_launcher
+        return app_launcher.main(argv)
     app = App()
     app.mainloop()
     return 0

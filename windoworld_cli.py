@@ -1,0 +1,708 @@
+# -*- coding: utf-8 -*-
+"""
+windoworld 命令行版 (CLI)
+========================
+纯命令行, 无 GUI 依赖; 复用 proxy_common / proxy_test / smart_tools / app_launcher。
+
+常用:
+  windoworld-cli status                  查看状态
+  windoworld-cli start [--system]        启动代理 (最优线路, 默认只开本机端口)
+  windoworld-cli stop [--keep-core]      关闭代理
+  windoworld-cli test [--limit N]        测速并保留最优线路
+  windoworld-cli fetch                   抓取最新节点
+  windoworld-cli route list [--search X] 列出手动选线路列表
+  windoworld-cli route use <序号|名称>   切换线路
+  windoworld-cli route add <URI|订阅链接> 添加自定义线路
+  windoworld-cli download <URL>          经代理下载 (断点续传)
+  windoworld-cli app list|launch|add     应用启动器
+  windoworld-cli serve                   常驻: 启动代理 + 自动抓取/测速
+  windoworld-cli autostart on|off        开机自启 (指向 serve)
+  windoworld-cli shortcut                创建桌面快捷方式
+  windoworld-cli install                 安装到用户目录 (避免被安全软件拦截)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from proxy_common import (
+    BEST_FILE, CORE_LOCK, MIXED_PORT, RESULT_FILE, ROOT, RUNTIME,
+    as_delay, check_github_via_proxy, check_google_via_proxy, core_running, current_best,
+    current_route, data_age_hours,
+    get_system_proxy, load_proxies, load_state, log, mark_mounted, proxy_identity, save_state,
+    set_group, set_route_state, set_system_proxy, apply_config, stop_core, write_config,
+)
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+APP_NAME = "windoworld-cli"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+# GUI 版在同一个 Run 键下的自启项; 两个版本同时自启会各起一个进程抢同一个 mihomo 核心
+GUI_AUTOSTART_NAME = "windoworld"
+
+
+# ---------------------------------------------------------------- 状态
+
+def cmd_status(args: argparse.Namespace) -> int:
+    st = load_state()
+    running = core_running()
+    print("windoworld 代理管家 (CLI)")
+    print(f"核心      : {'● 运行中' if running else '○ 未启动'}  (127.0.0.1:{MIXED_PORT})")
+    best = st.get("best") or "—"
+    tags = "/".join(st.get("best_tags") or [])
+    # "当前线路" = 核心实际在跑的那条 (route); "最新最优" = best。
+    # 两者分开显示, 用户一眼能看出手动选过线路没有生效。
+    route = current_route() or st.get("route") or ""
+    if route and route != best:
+        # 当前线路是用户手动选的那条 → 它的实测数据在 route_* 里,
+        # 用 best_* 显示就是把别的节点的延迟贴到它头上 (张冠李戴)。
+        rtags = "/".join(st.get("route_tags") or [])
+        print(f"当前线路  : {route}" + (f"  [{rtags}]" if rtags else ""))
+        print(f"最新最优  : {best}" + (f"  [{tags}]" if tags else ""))
+    else:
+        print(f"当前线路  : {route or best}" + (f"  [{tags}]" if tags else ""))
+    parts = []
+    if route and route != best:
+        dg = as_delay(st.get("route_delay_G"))
+        dh = as_delay(st.get("route_delay_H"))
+        mbps = st.get("route_mbps")
+    else:
+        dg = as_delay(st.get("best_delay_G"))
+        dh = as_delay(st.get("best_delay_H"))
+        mbps = st.get("best_mbps")
+    if dg:
+        parts.append(f"谷歌 {dg}ms")
+    if dh:
+        parts.append(f"GitHub {dh}ms")
+    if mbps:
+        parts.append(f"{mbps} Mbps")
+    if st.get("tested_at"):
+        parts.append(f"测于 {st['tested_at']}")
+    if parts:
+        print("测速结果  : " + "  ·  ".join(parts))
+    sp = get_system_proxy()
+    on = sp.get("enabled") and str(sp.get("server", "")).startswith("127.0.0.1")
+    print(f"系统代理  : {'开 ' + str(sp.get('server', '')) if on else '关'}")
+    age = data_age_hours()
+    print("节点数据  : " + (f"{age:.1f} 小时前更新" if age is not None else "无 (请先 fetch)"))
+    frozen = bool(getattr(sys, "frozen", False))
+    print(f"运行方式  : {'安装版 exe' if frozen else '源码运行'}")
+    print(f"开机自启  : {'开' if _cli_autostart() else '关'}")
+    return 0
+
+
+def _cli_autostart() -> bool:
+    """CLI 自己的开机自启项 (Run 值名 windoworld-cli)。"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, APP_NAME)
+            return True
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------- 代理
+def _start_proxy(verify: bool = True, system: bool = False) -> tuple[bool, bool]:
+    """启动/重载核心并走最优线路。返回 (核心是否就绪, Google 是否可达)。"""
+    proxies = load_proxies()
+    if not proxies:
+        log("!! 没有可用节点, 先运行 windoworld-cli fetch")
+        return False, False
+    st = load_state()
+    names = [p["name"] for p in proxies]
+    # 线路选择顺序统一走 proxy_test.resolve_start_route (与 GUI 同一个函数,
+    # 两边规则不许各写一份, 否则命令行和界面会选出不同的线路):
+    #  1) 最新一轮测速结果**还没挂载过** → 用它 ("新的顶替旧的")
+    #  2) 用户当前实际在跑的那条 (route 优先)
+    #  3) 最新测速的最优
+    #  4) 第一个节点 (兜底)
+    try:
+        from proxy_test import resolve_start_route
+        best, pend_id = resolve_start_route(names)
+    except Exception:
+        pend_id = ""
+        best = current_best(st)
+        if best not in names:
+            best = st.get("best") if st.get("best") in names else names[0]
+    if st.get("best") not in names:
+        log("!! 尚未测速 (或最优节点已失效), 暂用第一个节点; 建议运行 windoworld-cli test")
+    # 持锁: GUI 进程可能同时在写配置/切线路, 不加锁会出现两个人抢核心。
+    with CORE_LOCK:
+        write_config(proxies, best)
+        if not apply_config():
+            log("!! 核心启动失败")
+            return False, False
+        # set_group 的返回值不能忽略 —— 核心拒绝时必须让用户知道
+        if not set_group("BEST", best):
+            log(f"!! 核心拒绝了线路切换: {best}")
+        elif not set_group("PROXY", "BEST"):
+            log("!! 核心拒绝了 PROXY → BEST 切换")
+        else:
+            set_route_state(best, manual=False)
+            # 本轮测速结果在这一刻才真正生效 → 标记"已挂载"。
+            # 不标记的话, 下次启动又会拿同一轮结果顶一次, 把用户手动选的线路冲掉。
+            if pend_id:
+                try:
+                    from proxy_test import read_latest_result
+                    data, _b, rid = read_latest_result()
+                    if rid and rid == pend_id:
+                        mark_mounted(str(data.get("updated_at") or ""), best, rid)
+                except Exception:
+                    pass
+    log(f"当前线路: {best}")
+    log(f"本机代理端口: 127.0.0.1:{MIXED_PORT} (HTTP/SOCKS5)")
+    if system:
+        set_system_proxy(True)
+    ok = False
+    if verify:
+        for _ in range(3):
+            if check_google_via_proxy(MIXED_PORT):
+                ok = True
+                break
+            time.sleep(1)
+        log("✓ Google 连通正常" if ok else "✗ Google 连通失败 — 该线路可能已失效, 建议重新运行 windoworld-cli test")
+    else:
+        ok = True
+    return True, ok
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    core_ok, google_ok = _start_proxy(verify=True, system=getattr(args, "system", False))
+    if not core_ok:
+        return 1
+    return 0 if google_ok else 2
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    set_system_proxy(False)
+    if not getattr(args, "keep_core", False):
+        if not stop_core():
+            print("!! 系统代理已关闭, 但核心进程未能结束 (可能缺少权限), "
+                  "可在任务管理器里手动结束 mihomo.exe")
+            return 1
+    print("✓ 代理已关闭" + (" (核心保留)" if getattr(args, "keep_core", False) else ""))
+    return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    """常驻: 启动代理 + 自动抓取/测速, 适合开机自启。"""
+    core_ok, _ = _start_proxy(verify=False)
+    if not core_ok:
+        return 1
+    from auto_tasks import AutoScheduler
+    sched = AutoScheduler(log_fn=print)
+    sched.start()
+    log("自动任务已启动 (每天 08:00 抓取, 每 6 小时测速); Ctrl+C 退出")
+    try:
+        while True:
+            time.sleep(60)
+    except KeyboardInterrupt:
+        sched.stop()
+    return 0
+
+
+# ---------------------------------------------------------------- 测速/抓取
+def cmd_test(args: argparse.Namespace) -> int:
+    from proxy_test import run_test
+    log(f"开始测速: limit={args.limit or '全部'} workers={args.workers} top={args.top}")
+    res = run_test(limit=args.limit, workers=args.workers, timeout_ms=args.timeout,
+                   top=args.top, do_speed=not args.no_speed)
+    if res.get("ok"):
+        s = res.get("summary", {})
+        print(f"✓ 测速完成: 最优 {s.get('best', '')}  "
+              f"谷歌通 {s.get('google_ok', 0)}  GitHub通 {s.get('github_ok', 0)}  双通 {s.get('both_ok', 0)}")
+        return 0
+    print(f"测速失败: {res.get('error') or '未知错误'}")
+    return 1
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    from fetch_nodes import run_fetch as fetch
+    log("开始抓取节点…")
+    stats = fetch(days=args.days, max_articles=args.max_articles, outdir=str(ROOT / "output"))
+    n = stats.get("_total_uris", 0)
+    c = stats.get("_clash_nodes", 0)
+    print(f"✓ 抓取完成: {n} 个 URI / {c} 个 Clash 节点")
+    return 0 if (n or c) else 1
+
+
+# ---------------------------------------------------------------- 线路
+def _route_rows() -> list[dict]:
+    """读取测速结果, 关联本地节点, 排出可用线路 (双站优先, 再按最低延迟)。"""
+    try:
+        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+        rows = [r for r in data.get("results", []) if r.get("ok")]
+    except Exception:
+        rows = []
+    try:
+        local = load_proxies()
+    except Exception:
+        local = []
+    idents = {proxy_identity(p): p for p in local}
+    by_name = {p["name"]: p for p in local}
+
+    def best_delay(r: dict) -> int:
+        ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
+        ds = [x for x in ds if x is not None]
+        return min(ds) if ds else 10 ** 9
+
+    def sort_key(r: dict):
+        dg, dh = as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))
+        both = 1 if (dg is not None and dh is not None) else 0
+        # 与 GUI / pick_best 保持一致: 有速度数据的按速度优先排, 其余按延迟
+        rated = 1 if r.get("mbps") else 0
+        return (-both, -rated, -(r.get("mbps") or 0), best_delay(r))
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for r in sorted(rows, key=sort_key):
+        p = idents.get(r.get("id") or "")
+        if p is None:
+            p = by_name.get(r.get("name", ""))
+        if p is None:
+            continue
+        ident = proxy_identity(p)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        item = dict(r)
+        item["name"] = p["name"]
+        item["delay"] = best_delay(r)
+        out.append(item)
+    return out
+
+
+def cmd_route_list(args: argparse.Namespace) -> int:
+    rows = _route_rows()
+    q = (args.search or "").strip().lower()
+    if q:
+        rows = [r for r in rows if q in r["name"].lower()]
+    if args.limit:
+        rows = rows[:args.limit]
+    if not rows:
+        print("暂无可用线路 (先运行 windoworld-cli test)")
+        return 0
+    st = load_state()
+    cur = current_route() or st.get("route") or ""
+    print(f"{'#':>3}  {'延迟':>8}  {'站点':<10}  {'速度':>9}  节点")
+    for i, r in enumerate(rows, 1):
+        tags = r.get("tags") or []
+        site = "谷歌+GitHub" if len(tags) == 2 else ("谷歌" if "G" in tags else "GitHub")
+        mbps = r.get("mbps") or 0
+        mark = "  ★当前" if r["name"] == cur else ""
+        print(f"{i:>3}  {str(r['delay']) + 'ms':>8}  {site:<10}  {mbps:>7.2f}M  {r['name']}{mark}")
+    print(f"共 {len(rows)} 条可用线路")
+    return 0
+
+
+def cmd_route_use(args: argparse.Namespace) -> int:
+    target = args.target
+    proxies = load_proxies()
+    names = [p["name"] for p in proxies]
+    if not names:
+        print("没有可用节点, 先运行 windoworld-cli fetch")
+        return 1
+    name = target
+    if target.isdigit():
+        rows = _route_rows()
+        idx = int(target) - 1
+        if idx < 0 or idx >= len(rows):
+            print(f"序号超出范围 (1~{len(rows)})")
+            return 1
+        name = rows[idx]["name"]
+    elif name not in names:
+        hits = [n for n in names if name.lower() in n.lower()]
+        if len(hits) == 1:
+            name = hits[0]
+        elif not hits:
+            print(f"未找到节点: {target}")
+            return 1
+        else:
+            print(f"匹配到多个节点 ({len(hits)} 个), 请输入更完整的名称:")
+            for h in hits[:15]:
+                print("  " + h)
+            return 1
+    running = core_running()
+    switched = True
+    if running:
+        switched = bool(set_group("BEST", name) and set_group("PROXY", "BEST"))
+    # 手动选线只改 route (实际生效的线路), **不动 best** ——
+    # best 是"最新一轮测速选出的最优", 覆盖它会让下一轮测速选不出新最优。
+    # 只写具体字段: 传整份快照会把读到的旧值一起写回, 覆盖别的进程
+    # 刚写的字段 (比如测速刚写进去的 best_*)。
+    save_state({"route": name, "manual": True,
+                "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    # 该线路的实测数据写进 **route_tags / route_delay / route_mbps** ——
+    # 不能写 best_*: 那是"最新一轮测速选出的最优"的字段, 手动选线会把它
+    # 污染掉, 下一轮测速就再也选不出新的最优了。
+    rows = _route_rows()
+    for r in rows:
+        if r["name"] == name:
+            save_state({"route_tags": r.get("tags") or [],
+                        "route_delay": r.get("delay"),
+                        "route_delay_G": r.get("delay_G"),
+                        "route_delay_H": r.get("delay_H"),
+                        "route_mbps": r.get("mbps") or 0})
+            break
+    if not running:
+        print(f"✓ 已选择线路: {name} (核心未运行, 下次 start 生效)")
+        return 0
+    print(f"{'✓' if switched else '✗'} 已切换线路: {name}")
+    return 0 if switched else 1
+
+
+def cmd_route_add(args: argparse.Namespace) -> int:
+    from proxy_common import add_custom_routes
+    text = "\n".join(args.lines)
+    added, failed = add_custom_routes(text)
+    print(f"自定义线路: 新增 {added} 个, 失败 {failed} 行")
+    return 0 if added or not failed else 1
+
+
+# ---------------------------------------------------------------- 下载/应用
+def _ensure_core() -> bool:
+    if core_running():
+        return True
+    core_ok, _ = _start_proxy(verify=False)
+    return core_ok
+
+
+def cmd_download(args: argparse.Namespace) -> int:
+    import smart_tools
+    if not _ensure_core():
+        return 1
+    last = [0.0]
+
+    def show(done: int, total: int, speed: float) -> None:
+        now = time.time()
+        if now - last[0] >= 1.0 or (total and done >= total):
+            last[0] = now
+            pct = f"{done / total * 100:5.1f}%" if total else "  ..."
+            print(f"  {done / 1048576:8.1f} MB  {pct}  {speed / 1048576:6.2f} MB/s", flush=True)
+
+    try:
+        p = smart_tools.download_file(
+            args.url, Path(args.out) if args.out else None,
+            progress=show, filename=args.filename)
+    except Exception as e:
+        print(f"✗ 下载失败: {type(e).__name__}: {e}")
+        return 1
+    print(f"✓ 下载完成: {p}")
+    return 0
+
+
+def cmd_app(args: argparse.Namespace) -> int:
+    import smart_tools
+    if args.app_cmd == "list":
+        apps = smart_tools.load_apps()
+        if not apps:
+            print("还没有应用, 用 windoworld-cli app add <exe> 添加")
+            return 0
+        for a in apps:
+            flag = " (浏览器)" if a.get("browser") else ""
+            print(f"- {a['name']}: {a['exe']}{flag}")
+        return 0
+    if args.app_cmd == "add":
+        exe = Path(args.exe).expanduser()
+        if not exe.exists():
+            print(f"找不到程序: {exe}")
+            return 1
+        name = args.name or exe.stem
+        smart_tools.add_app(name, str(exe))
+        print(f"✓ 已添加应用: {name}")
+        return 0
+    if args.app_cmd == "launch":
+        apps = smart_tools.load_apps()
+        key = args.name.lower()
+        app = next((a for a in apps if key in a["name"].lower() or key in a["exe"].lower()), None)
+        if not app:
+            print(f"未找到应用: {args.name} (用 app list 查看)")
+            return 1
+        if not _ensure_core():
+            return 1
+        try:
+            smart_tools.launch_app(app, MIXED_PORT, args.url)
+        except Exception as e:
+            print(f"✗ 启动失败: {type(e).__name__}: {e}")
+            return 1
+        print(f"✓ 已启动: {app['name']} (走代理 127.0.0.1:{MIXED_PORT})")
+        return 0
+    return 0
+
+
+# ---------------------------------------------------------------- 系统集成
+def _cli_install_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "Programs" / APP_NAME
+
+
+def _frozen_root() -> Path | None:
+    if not getattr(sys, "frozen", False):
+        return None
+    return Path(sys.executable).resolve().parent
+
+
+def _cli_install() -> Path:
+    src = _frozen_root()
+    if src is None:
+        raise RuntimeError("源码运行不需要安装")
+    dst = _cli_install_dir()
+    exe = dst / f"{APP_NAME}.exe"
+    if src == dst:
+        return exe
+    dst.mkdir(parents=True, exist_ok=True)
+    import shutil
+    for item in src.iterdir():
+        target = dst / item.name
+        if item.is_dir():
+            if item.name in ("output", "runtime") and target.exists():
+                continue
+            shutil.copytree(item, target, dirs_exist_ok=True)
+        else:
+            try:
+                shutil.copy2(item, target)
+            except PermissionError:
+                raise RuntimeError(f"复制失败, 文件正被占用: {target}\n请关闭正在运行的 windoworld-cli 后重试")
+    return exe
+
+
+def _installed_exe() -> Path | None:
+    e = _cli_install_dir() / f"{APP_NAME}.exe"
+    return e if e.exists() else None
+
+
+def _autostart_command(exe: Path, extra: str = "") -> str:
+    """Run 键值: 用隐藏窗口的 PowerShell 启动 serve (常驻代理+定时任务)。"""
+    return (f'powershell -NoProfile -WindowStyle Hidden -Command "& \'{exe}\' {extra}serve"')
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    try:
+        exe = _cli_install()
+    except Exception as e:
+        print(f"✗ 安装失败: {e}")
+        return 1
+    print(f"✓ 已安装: {exe}")
+    print(f"  目录: {exe.parent}")
+    try:
+        if _ensure_user_path(exe.parent):
+            print("✓ 已把安装目录加入用户 PATH (新开的终端里可直接运行 windoworld-cli)")
+        else:
+            print("  安装目录已在用户 PATH 中")
+    except Exception as e:
+        print(f"  提示: 未能自动写入用户 PATH ({type(e).__name__}: {e})")
+        print(f"  可手动把该目录加入 PATH, 或直接用完整路径运行: {exe}")
+    return 0
+
+
+def _ensure_user_path(dirpath: Path) -> bool:
+    """把安装目录加入 HKCU\\Environment\\Path (无需管理员)。返回是否新增。"""
+    import ctypes
+    import winreg
+    target = os.path.normcase(str(dirpath).rstrip("\\"))
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+        try:
+            cur, typ = winreg.QueryValueEx(k, "Path")
+        except FileNotFoundError:
+            cur, typ = "", winreg.REG_EXPAND_SZ
+        parts = [p for p in str(cur).split(";") if p]
+        if any(os.path.normcase(os.path.expandvars(p).strip().rstrip("\\")) == target for p in parts):
+            return False
+        parts.append(str(dirpath))
+        winreg.SetValueEx(k, "Path", 0, typ or winreg.REG_EXPAND_SZ, ";".join(parts))
+    try:
+        res = ctypes.c_ulong()
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x000D, 0, "Environment",
+                                                 0x0002, 5000, ctypes.byref(res))
+    except Exception:
+        pass
+    return True
+
+
+def cmd_autostart(args: argparse.Namespace) -> int:
+    import winreg
+    want = args.state == "on"
+    inst = _installed_exe()
+    extra = ""
+    if inst is not None:
+        exe = inst
+    elif getattr(sys, "frozen", False):
+        exe = Path(sys.executable).resolve()
+    else:
+        # 源码运行: 用 pythonw 跑 windoworld_cli.py serve
+        py = Path(sys.executable).resolve()
+        pyw = py.with_name("pythonw.exe")
+        exe = pyw if pyw.exists() else py
+        extra = f'"{Path(__file__).resolve()}" '
+    if want:
+        cmd = _autostart_command(exe, extra)
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, cmd)
+                # 与 GUI 版互斥: 删掉 GUI 的自启项, 避免开机同时起两个进程抢核心
+                try:
+                    winreg.DeleteValue(k, GUI_AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+        except PermissionError:
+            print("✗ 写注册表被拒绝 (可能被安全软件拦截)。请先运行: windoworld-cli install, 再用安装版设置")
+            return 1
+        print(f"✓ 开机自启已开启: {cmd}")
+    else:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.DeleteValue(k, APP_NAME)
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            print("✗ 修改注册表被拒绝")
+            return 1
+        print("✓ 开机自启已关闭")
+    return 0
+
+
+def cmd_shortcut(args: argparse.Namespace) -> int:
+    import app_launcher
+    inst = _installed_exe()
+    exe = inst or (_frozen_root() / f"{APP_NAME}.exe" if _frozen_root() else None)
+    if exe is None or not exe.exists():
+        print("✗ 找不到可执行文件 (源码运行不创建 exe 快捷方式)")
+        return 1
+    # app_launcher.create_shortcut(path, exe) 支持指定目标 exe; 快捷方式名用 windoworld-cli
+    path = app_launcher.desktop_dir() / f"{APP_NAME}.lnk"
+    try:
+        app_launcher.create_shortcut(path, exe)
+    except Exception as e:
+        print(f"✗ 创建快捷方式失败: {type(e).__name__}: {e}")
+        return 1
+    print(f"✓ 桌面快捷方式已创建: {path}")
+    return 0
+
+
+# ---------------------------------------------------------------- 入口
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="windoworld-cli",
+        description="windoworld 代理管家 命令行版 (自动测速优选 + 代理下载)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("status", help="查看代理/线路/系统集成状态")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("start", help="启动代理 (最优线路, 默认只开本机端口)")
+    p.add_argument("--system", action="store_true", help="同时开启 Windows 系统代理")
+    p.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("stop", help="关闭代理 (关系统代理 + 停核心)")
+    p.add_argument("--keep-core", action="store_true", help="只关系统代理, 保留核心")
+    p.set_defaults(func=cmd_stop)
+
+    p = sub.add_parser("serve", help="常驻: 启动代理 + 自动抓取/测速 (开机自启用)")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("test", help="测速并保留最优线路")
+    p.add_argument("--limit", type=int, default=0, help="只测前 N 个节点 (默认全部)")
+    p.add_argument("--workers", type=int, default=16, help="并发数 (默认16)")
+    p.add_argument("--timeout", type=int, default=5000, help="单节点超时 ms (默认5000)")
+    p.add_argument("--top", type=int, default=8, help="下载测速候选数 (默认8)")
+    p.add_argument("--no-speed", action="store_true", help="只测延迟, 不做下载测速")
+    p.set_defaults(func=cmd_test)
+
+    p = sub.add_parser("fetch", help="抓取最新节点")
+    p.add_argument("--days", type=int, default=5, help="回溯天数 (默认5)")
+    p.add_argument("--max-articles", type=int, default=2, help="最多抓几篇每日帖")
+    p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("route", help="手动选线路")
+    rsub = p.add_subparsers(dest="route_cmd")
+    rp = rsub.add_parser("list", help="列出可用线路")
+    rp.add_argument("--search", default="", help="按名称过滤")
+    rp.add_argument("--limit", type=int, default=30, help="最多显示条数 (默认30)")
+    rp.set_defaults(func=cmd_route_list)
+    rp = rsub.add_parser("use", help="切换到指定线路 (序号或名称)")
+    rp.add_argument("target", help="route list 里的序号, 或节点名称/片段")
+    rp.set_defaults(func=cmd_route_use)
+    rp = rsub.add_parser("add", help="添加自定义线路 (URI 或订阅链接)")
+    rp.add_argument("lines", nargs="+", help="每行一个 URI 或订阅地址")
+    rp.set_defaults(func=cmd_route_add)
+
+    p = sub.add_parser("download", help="经代理下载文件 (断点续传)")
+    p.add_argument("url")
+    p.add_argument("--out", help="保存目录 (默认 下载/freevpn_downloads)")
+    p.add_argument("--filename", help="保存文件名")
+    p.set_defaults(func=cmd_download)
+
+    p = sub.add_parser("app", help="应用启动器: list / launch / add")
+    asub = p.add_subparsers(dest="app_cmd")
+    rp = asub.add_parser("list", help="列出应用")
+    rp.set_defaults(func=cmd_app)
+    rp = asub.add_parser("launch", help="启动应用 (只让该应用走代理)")
+    rp.add_argument("name", help="应用名 (如 edge / chrome)")
+    rp.add_argument("--url", help="启动时打开的网址")
+    rp.set_defaults(func=cmd_app)
+    rp = asub.add_parser("add", help="添加应用")
+    rp.add_argument("exe", help="程序 exe 路径")
+    rp.add_argument("--name", help="显示名称")
+    rp.set_defaults(func=cmd_app)
+
+    p = sub.add_parser("install", help="把当前打包目录安装到 %%LOCALAPPDATA%%\\Programs\\windoworld-cli")
+    p.set_defaults(func=cmd_install)
+
+    p = sub.add_parser("autostart", help="开机自启: on / off")
+    p.add_argument("state", choices=["on", "off"])
+    p.set_defaults(func=cmd_autostart)
+
+    p = sub.add_parser("shortcut", help="创建桌面快捷方式")
+    p.set_defaults(func=cmd_shortcut)
+
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    # 打包成 exe 后相对路径 (output/runtime) 统一以 exe 所在目录为基准
+    try:
+        os.chdir(ROOT)
+    except Exception:
+        pass
+    # 旧版本遗留的 state.json 字段先迁移一次 (与 GUI 同一套逻辑)。
+    try:
+        from proxy_common import migrate_state
+        migrate_state()
+    except Exception:
+        pass
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if not getattr(args, "func", None):
+        ap.print_help()
+        return 0
+    if getattr(args, "cmd", None) == "route" and not getattr(args, "route_cmd", None):
+        ap.parse_args(["route", "--help"])
+        return 0
+    if getattr(args, "cmd", None) == "app" and not getattr(args, "app_cmd", None):
+        ap.parse_args(["app", "--help"])
+        return 0
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        print("已取消")
+        return 130
+    except Exception as e:
+        print(f"!! {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

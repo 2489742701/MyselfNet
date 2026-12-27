@@ -17,10 +17,13 @@ a = Analysis(
     ['proxy_gui.py'],
     pathex=['.'],
     binaries=[],
-    datas=[],
+    datas=[
+        ('assets/windoworld.ico', 'assets'),
+    ],
     hiddenimports=[
         'proxy_common', 'proxy_test', 'proxy_on', 'proxy_off',
         'uri_to_clash', 'smart_tools', 'auto_tasks', 'fetch_nodes',
+        'app_launcher',
     ] + collect_submodules('yaml') + collect_submodules('requests'),
     hookspath=[],
     hooksconfig={},
@@ -52,7 +55,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon='assets/windoworld.ico',
 )
 coll = COLLECT(
     exe,
