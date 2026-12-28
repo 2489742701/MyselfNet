@@ -75,7 +75,7 @@ def _wait_idle(win, qapp, timeout=15.0) -> bool:
 def test_contract_snapshot_shape_and_doc(win):
     snap = win.backend.snapshot()
     assert set(snap) == {"version", "core", "google", "system_proxy", "autostart", "mode",
-                         "test", "speed", "fetch", "busy", "launching", "node_count"}
+                         "test", "speed", "traffic", "fetch", "busy", "launching", "node_count"}
     assert snap["version"] == gui_backend.CONTRACT_VERSION
     assert set(snap["core"]) >= {"running", "route", "best", "tags", "delay_ms",
                                  "speed_mbps", "route_text", "stats_text"}
@@ -84,7 +84,8 @@ def test_contract_snapshot_shape_and_doc(win):
     assert [o["label"] for o in snap["mode"]["options"]] == ["延迟最低", "访问最快", "下载最快"]
     assert snap["mode"]["id"] == "latency" and snap["mode"]["label"] == "延迟最低"
     assert set(snap["test"]) >= {"running", "auto", "cancellable", "queued", "progress", "text"}
-    assert set(snap["speed"]) >= {"pending", "fastest", "fastest_mbps"}
+    assert set(snap["speed"]) >= {"pending", "fastest", "fastest_mbps", "progress"}
+    assert set(snap["traffic"]) >= {"up", "down"}
     assert set(snap["busy"]) >= {"count", "active", "label"}
     assert {"on", "server"} <= set(snap["system_proxy"])
 

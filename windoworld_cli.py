@@ -30,10 +30,12 @@ import sys
 import time
 from pathlib import Path
 
+import proxy_test as pt
+
 from proxy_common import (
     BEST_FILE, CORE_LOCK, MIXED_PORT, RESULT_FILE, ROOT, RUNTIME,
     as_delay, check_github_via_proxy, check_google_via_proxy, core_running, current_best,
-    current_route, data_age_hours,
+    current_route, data_age_hours, ensure_mounted_full,
     get_system_proxy, load_proxies, load_state, log, mark_mounted, proxy_identity, save_state,
     set_group, set_route_state, set_system_proxy, apply_config, stop_core, write_config,
 )
@@ -144,28 +146,11 @@ def _start_proxy(verify: bool = True, system: bool = False) -> tuple[bool, bool]
     if st.get("best") not in names:
         log("!! 尚未测速 (或最优节点已失效), 暂用第一个节点; 建议运行 windoworld-cli test")
     # 持锁: GUI 进程可能同时在写配置/切线路, 不加锁会出现两个人抢核心。
+    # write_config → apply_config → 挂载 → 按需 mark_mounted 收拢在
+    # ensure_mounted_full (与 GUI 启动流程同一份实现)。
     with CORE_LOCK:
-        write_config(proxies, best)
-        if not apply_config():
-            log("!! 核心启动失败")
+        if not ensure_mounted_full(proxies, best, pend_id=pend_id):
             return False, False
-        # set_group 的返回值不能忽略 —— 核心拒绝时必须让用户知道
-        if not set_group("BEST", best):
-            log(f"!! 核心拒绝了线路切换: {best}")
-        elif not set_group("PROXY", "BEST"):
-            log("!! 核心拒绝了 PROXY → BEST 切换")
-        else:
-            set_route_state(best, manual=False)
-            # 本轮测速结果在这一刻才真正生效 → 标记"已挂载"。
-            # 不标记的话, 下次启动又会拿同一轮结果顶一次, 把用户手动选的线路冲掉。
-            if pend_id:
-                try:
-                    from proxy_test import read_latest_result
-                    data, _b, rid = read_latest_result()
-                    if rid and rid == pend_id:
-                        mark_mounted(str(data.get("updated_at") or ""), best, rid)
-                except Exception:
-                    pass
     log(f"当前线路: {best}")
     log(f"本机代理端口: 127.0.0.1:{MIXED_PORT} (HTTP/SOCKS5)")
     if system:
@@ -269,9 +254,8 @@ def _route_rows() -> list[dict]:
     by_name = {p["name"]: p for p in local}
 
     def best_delay(r: dict) -> int:
-        ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
-        ds = [x for x in ds if x is not None]
-        return min(ds) if ds else 10 ** 9
+        # 与 GUI / pick_best 共用 proxy_test.min_delay (唯一口径)
+        return pt.min_delay(r)
 
     from proxy_test import result_rank_key, get_select_mode
     _mode = get_select_mode()
@@ -330,6 +314,7 @@ def cmd_route_use(args: argparse.Namespace) -> int:
         print("没有可用节点, 先运行 windoworld-cli fetch")
         return 1
     name = target
+    row = None
     if target.isdigit():
         rows = _route_rows()
         idx = int(target) - 1
@@ -337,6 +322,7 @@ def cmd_route_use(args: argparse.Namespace) -> int:
             print(f"序号超出范围 (1~{len(rows)})")
             return 1
         name = rows[idx]["name"]
+        row = rows[idx]          # 序号路径里 rows 已在手上, 后面不必再查一遍
     elif name not in names:
         hits = [n for n in names if name.lower() in n.lower()]
         if len(hits) == 1:
@@ -355,22 +341,25 @@ def cmd_route_use(args: argparse.Namespace) -> int:
         switched = bool(set_group("BEST", name) and set_group("PROXY", "BEST"))
     # 手动选线只改 route (实际生效的线路), **不动 best** ——
     # best 是"最新一轮测速选出的最优", 覆盖它会让下一轮测速选不出新最优。
-    # 只写具体字段: 传整份快照会把读到的旧值一起写回, 覆盖别的进程
-    # 刚写的字段 (比如测速刚写进去的 best_*)。
-    save_state({"route": name, "manual": True,
-                "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
     # 该线路的实测数据写进 **route_tags / route_delay / route_mbps** ——
     # 不能写 best_*: 那是"最新一轮测速选出的最优"的字段, 手动选线会把它
     # 污染掉, 下一轮测速就再也选不出新的最优了。
-    rows = _route_rows()
-    for r in rows:
-        if r["name"] == name:
-            save_state({"route_tags": r.get("tags") or [],
-                        "route_delay": r.get("delay"),
-                        "route_delay_G": r.get("delay_G"),
-                        "route_delay_H": r.get("delay_H"),
-                        "route_mbps": r.get("mbps") or 0})
-            break
+    # route 信息与实测数据**一次写全**: 拆两次磁盘写会出现"route 改了但
+    # route_* 还是上一条线路"的中间态。
+    if row is None:
+        for r in _route_rows():
+            if r["name"] == name:
+                row = r
+                break
+    patch = {"route": name, "manual": True,
+             "route_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if row:
+        patch.update({"route_tags": row.get("tags") or [],
+                      "route_delay": row.get("delay"),
+                      "route_delay_G": row.get("delay_G"),
+                      "route_delay_H": row.get("delay_H"),
+                      "route_mbps": row.get("mbps") or 0})
+    save_state(patch)
     if not running:
         print(f"✓ 已选择线路: {name} (核心未运行, 下次 start 生效)")
         return 0

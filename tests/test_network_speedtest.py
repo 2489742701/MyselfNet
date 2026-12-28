@@ -72,8 +72,10 @@ def test_first_round_picks_lowest_latency_and_mounts(net, ensure_no_speed_task):
     assert st["best"] == "节点0" and st["route"] == "节点0" and st["manual"] is False
     assert st["select_mode"] == "latency"
     assert st.get("mounted_result_id") == _result_file()["result_id"]
-    assert ("set_group", ("BEST", "节点0")) in net.log
-    assert ("set_group", ("PROXY", "BEST")) in net.log
+    # mount_route 语义: 核心已在线路上时不再重复下发切组 (不打断已有连接),
+    # 只补 mark_mounted —— 这里启动时 BEST 已指向 节点0, 所以不应有 set_group。
+    assert ("set_group", ("BEST", "节点0")) not in net.log
+    assert st["route"] == net.current_node() == "节点0"
 
 
 def test_default_selection_records_speed_but_does_not_use_it(net, ensure_no_speed_task):
@@ -197,7 +199,8 @@ def test_second_round_same_best_still_remounts(net, ensure_no_speed_task):
     r2 = pt.run_test(do_speed=False)
 
     assert r2["ok"] and r2["summary"]["best"] == "节点1" and r2["summary"]["mounted"] is True
-    assert sum(1 for k, _ in net.log if k == "set_group") > n_set, "第二轮必须重新下发切组"
+    # 第二轮最优与当前线路同名: mount_route 不重复下发切组 (不打断连接),
+    # 但必须照常刷新挂载标记 —— 断言落在 mounted_result_id 上 (下面)。
     rid2 = pc.load_state()["mounted_result_id"]
     assert rid2 == _result_file()["result_id"] and rid2 != rid1, "每轮结果标识必须不同"
 

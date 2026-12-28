@@ -12,7 +12,7 @@ App 只负责渲染。CLI 的状态展示以后要复用同一份口径时, 直�
 from __future__ import annotations
 
 from proxy_common import as_delay, proxy_identity
-from proxy_test import result_rank_key
+from proxy_test import min_delay, result_rank_key
 
 FAST_MS = 1000
 OK_MS = 2500
@@ -81,10 +81,11 @@ def stats_text(state: dict, live_route: str = "") -> str:
 
 
 def _best_delay(r: dict) -> int:
-    """一行测速结果里能用的最小延迟 (ms); 两个站点都没测出来 → 10**9 (排最后)。"""
-    ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
-    ds = [x for x in ds if x is not None]
-    return min(ds) if ds else 10 ** 9
+    """一行测速结果里能用的最小延迟 (ms); 两个站点都没测出来 → 10**9 (排最后)。
+
+    委托给 proxy_test.min_delay —— 取最优延迟只有这一份实现 (GUI/CLI/排序共用)。
+    """
+    return min_delay(r)
 
 
 def route_rows(results: list[dict], proxies: list[dict],

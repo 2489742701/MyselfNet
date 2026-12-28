@@ -63,6 +63,15 @@ PAWDROID_SUB = "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub
 MIBEI_SUB_RE = re.compile(r"https://aa\.mibei77\.com/[^\s'\"<>\)\\]+?\.(?:txt|yaml|json)")
 MIBEI_TITLE_DATE = re.compile(r"(\d{4})年(\d{2})月(\d{2})日")
 
+# 订阅配置与本程序运行时配置 (proxy_common.MIXED_PORT=7890) 使用同一端口:
+# 有些导入场景 (如手动把 clash.yaml 喂给 mihomo) 两份配置会先后生效,
+# 端口必须一致, 否则系统代理指向的 7890 会落到旧配置的监听上。
+SUB_MIXED_PORT = 7890
+# AUTO 组节点上限: 与 proxy_common.build_config 的 [:60] 保持一致 ——
+# 旧值 200 会让订阅配置里 AUTO 组有 200 个节点, 而运行时只有 60,
+# 同一批节点两处行为不一致 (url-test 轮询面差 3 倍)。
+AUTO_GROUP_CAP = 60
+
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -183,6 +192,43 @@ def download_and_parse(url: str, session: requests.Session | None = None) -> tup
     return "v2ray", extract_uris(text), [], []
 
 
+def _collect_sub(stats: dict, url: str, session: requests.Session,
+                 missing_text: str, fail_text: str = "下载失败") -> None:
+    """下载一个订阅文件并按结果累加进 stats / 打日志 (两空格缩进, 源1 用)。
+
+    fail/missing → failed+1 + 失败文案; 成功 → 三类数据累加 + files+1 + 节点数日志。
+    missing_text / fail_text: 失败日志里的原因文案, 仅日志用。
+    """
+    kind, uris, proxies, outs = download_and_parse(url, session)
+    name = url.rsplit("/", 1)[-1]
+    if kind in ("fail", "missing"):
+        stats["failed"] += 1
+        log(f"  ✗ {name} ({missing_text if kind == 'missing' else fail_text})")
+        return
+    stats["files"] += 1
+    stats["uris"] += uris
+    stats["clash"] += proxies
+    stats["singbox"] += outs
+    n = len(uris) or len(proxies) or len(outs)
+    log(f"  ✓ {name}: {n} 个节点 ({kind})")
+
+
+def _collect_sub4(stats: dict, url: str, session: requests.Session) -> None:
+    """同 _collect_sub, 但四空格缩进 (源2/源4 在文章循环内层)。"""
+    kind, uris, proxies, outs = download_and_parse(url, session)
+    name = url.rsplit("/", 1)[-1]
+    if kind in ("fail", "missing"):
+        stats["failed"] += 1
+        log(f"    - {name} ({'文件当日不存在' if kind == 'missing' else '下载失败'})")
+        return
+    stats["files"] += 1
+    stats["uris"] += uris
+    stats["clash"] += proxies
+    stats["singbox"] += outs
+    n = len(uris) or len(proxies) or len(outs)
+    log(f"    ✓ {name}: {n} 个节点 ({kind})")
+
+
 # ---------------------------------------------------------------- 源1: q3dlaxpoaq GitHub Pages
 def fetch_source_apis(session: requests.Session) -> dict:
     log("== 源1: q3dlaxpoaq.github.io/APIs ==")
@@ -197,18 +243,7 @@ def fetch_source_apis(session: requests.Session) -> dict:
         log("  索引页中未发现 API 文件链接")
         return stats
     for link in links:
-        url = APIS_INDEX + link
-        kind, uris, proxies, outs = download_and_parse(url, session)
-        if kind in ("fail", "missing"):
-            stats["failed"] += 1
-            log(f"  ✗ {link} ({'文件缺失' if kind == 'missing' else '空或失败'})")
-        else:
-            stats["files"] += 1
-            stats["uris"] += uris
-            stats["clash"] += proxies
-            stats["singbox"] += outs
-            n = len(uris) or len(proxies) or len(outs)
-            log(f"  ✓ {link}: {n} 个节点 ({kind})")
+        _collect_sub(stats, APIS_INDEX + link, session, "文件缺失", fail_text="空或失败")
     return stats
 
 
@@ -308,17 +343,7 @@ def fetch_source_fcn(session: requests.Session, max_articles: int, max_days: int
             log("    文章内未发现 uploads 订阅链接")
             continue
         for up in uploads:
-            kind, uris, proxies, outs = download_and_parse(up, session)
-            if kind in ("fail", "missing"):
-                stats["failed"] += 1
-                log(f"    - {up.rsplit('/', 1)[-1]} ({'文件当日不存在' if kind == 'missing' else '下载失败'})")
-            else:
-                stats["files"] += 1
-                stats["uris"] += uris
-                stats["clash"] += proxies
-                stats["singbox"] += outs
-                n = len(uris) or len(proxies) or len(outs)
-                log(f"    ✓ {up.rsplit('/', 1)[-1]}: {n} 个节点 ({kind})")
+            _collect_sub4(stats, up, session)
     return stats
 
 
@@ -375,17 +400,7 @@ def fetch_source_mibei(session: requests.Session, max_articles: int, max_days: i
             log("    文章内未发现 aa.mibei77.com 订阅链接")
             continue
         for up in subs:
-            kind, uris, proxies, outs = download_and_parse(up, session)
-            if kind in ("fail", "missing"):
-                stats["failed"] += 1
-                log(f"    - {up.rsplit('/', 1)[-1]} ({'文件当日不存在' if kind == 'missing' else '下载失败'})")
-            else:
-                stats["files"] += 1
-                stats["uris"] += uris
-                stats["clash"] += proxies
-                stats["singbox"] += outs
-                n = len(uris) or len(proxies) or len(outs)
-                log(f"    ✓ {up.rsplit('/', 1)[-1]}: {n} 个节点 ({kind})")
+            _collect_sub4(stats, up, session)
     return stats
 
 
@@ -530,9 +545,9 @@ def merge_singbox(outs: list[dict]) -> tuple[list[dict], list[str]]:
 
 # ---------------------------------------------------------------- 输出
 def build_clash_config(proxies: list[dict], names: list[str]) -> dict:
-    auto = names[:200]
+    auto = names[:AUTO_GROUP_CAP]
     return {
-        "mixed-port": 7890,
+        "mixed-port": SUB_MIXED_PORT,
         "allow-lan": False,
         "mode": "rule",
         "log-level": "info",
@@ -547,7 +562,7 @@ def build_clash_config(proxies: list[dict], names: list[str]) -> dict:
 
 
 def build_singbox_config(outs: list[dict], tags: list[str]) -> dict:
-    auto = tags[:200]
+    auto = tags[:AUTO_GROUP_CAP]
     return {
         "outbounds": [
             {"type": "selector", "tag": "PROXY", "outbounds": ["AUTO"] + auto},

@@ -31,7 +31,8 @@ from PySide6.QtWidgets import (
 
 from proxy_common import (
     CORE_LOCK, MIXED_PORT, PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, RESULT_FILE, ROOT,
-    add_custom_routes, apply_config, core_running, current_route, get_system_proxy,
+    add_custom_routes, apply_config, core_running, current_route, ensure_mounted_full,
+    get_system_proxy,
     load_proxies, load_state, mark_mounted, mount_best,
     probe_google_via_proxy, save_state, set_group,
     set_route_state, set_system_proxy, stop_core, write_config,
@@ -309,25 +310,12 @@ class App(QMainWindow):
                             best = names[0]
                         # 持锁: 定时测速线程可能正在写配置/切线路, 不加锁会
                         # 出现"写了一半的配置 + 别人的 BEST 成员"。
+                        # 流程收拢在 ensure_mounted_full (与 GUI/CLI 启动同一份实现)。
                         with CORE_LOCK:
-                            write_config(proxies, best)
-                            if apply_config():
-                                ok_mnt, _ = mount_best(best)
-                                if ok_mnt:
-                                    # 记下"这一轮结果已挂载" —— 否则下次启动
-                                    # 会又拿同一轮结果重新顶一次。
-                                    try:
-                                        from proxy_test import read_latest_result
-                                        data, _b, rid = read_latest_result()
-                                        if pend_id and rid == pend_id:
-                                            mark_mounted(str(data.get("updated_at") or ""),
-                                                         best, rid)
-                                    except Exception:
-                                        pass
-                                if ok_mnt:
-                                    self._live_route = best
-                                self.sig.log.emit(f"{'✓' if ok_mnt else '!!'} 已自动启动代理 "
-                                                  f"127.0.0.1:{MIXED_PORT}  线路: {best}")
+                            ok_mnt = ensure_mounted_full(proxies, best, pend_id=pend_id,
+                                                         log_fn=self.sig.log.emit)
+                            if ok_mnt:
+                                self._live_route = best
                             else:
                                 self.sig.log.emit("!! 自动启动核心失败")
                 else:
@@ -1122,28 +1110,13 @@ class App(QMainWindow):
             if not best:
                 best = names[0]
             # 持锁: 定时测速线程可能正在写配置/切线路, 不加锁会出现
-            # "写了一半的配置 + 别人的 BEST 成员"。
+            # "写了一半的配置 + 别人的 BEST 成员"。流程收拢在 ensure_mounted_full
+            # (与 coffee GUI / CLI 启动同一份实现)。
             with CORE_LOCK:
-                write_config(proxies, best)
-                if not apply_config():
+                if not ensure_mounted_full(proxies, best, pend_id=pend_id,
+                                           log_fn=lambda m: self.sig.log.emit(m)):
                     self.sig.log.emit("!! 核心启动失败")
                     return
-                # set_group 的返回值**不能忽略** —— 核心拒绝切换时如果装作成功,
-                # 界面显示的线路和实际跑的不是一条, 用户完全无从察觉。
-                if not set_group("BEST", best):
-                    self.sig.log.emit(f"!! 核心拒绝了线路切换: {best[:44]}")
-                elif not set_group("PROXY", "BEST"):
-                    self.sig.log.emit("!! 核心拒绝了 PROXY → BEST 切换")
-                else:
-                    set_route_state(best, manual=False)
-                    if pend_id:
-                        try:
-                            from proxy_test import read_latest_result
-                            data, _b, rid = read_latest_result()
-                            if rid and rid == pend_id:
-                                mark_mounted(str(data.get("updated_at") or ""), best, rid)
-                        except Exception:
-                            pass
             # 启动后的出网复核 (三态): ok → 正常; timeout → 未确定(不换线/不报不可达);
             # fail → 与测速后复核共用 verify_exit_failover, 在候选里换到确认能出网的线路。
             verdict = None
@@ -1204,24 +1177,10 @@ class App(QMainWindow):
             self.sig.msg.emit("没有可用节点")
             return
         with CORE_LOCK:
-            write_config(proxies, best)
-            if not apply_config():
+            if not ensure_mounted_full(proxies, best, pend_id=pend_id,
+                                       log_fn=lambda m: self.sig.log.emit(m)):
                 self.sig.log.emit("!! 核心启动失败, 未开启全局代理")
                 return
-            if not set_group("BEST", best):
-                self.sig.log.emit(f"!! 核心拒绝了线路切换: {best[:44]}")
-            elif not set_group("PROXY", "BEST"):
-                self.sig.log.emit("!! 核心拒绝了 PROXY → BEST 切换")
-            else:
-                set_route_state(best, manual=False)
-                if pend_id:
-                    try:
-                        from proxy_test import read_latest_result
-                        data, _b, rid = read_latest_result()
-                        if rid and rid == pend_id:
-                            mark_mounted(str(data.get("updated_at") or ""), best, rid)
-                    except Exception:
-                        pass
             set_system_proxy(True)
             self.sig.log.emit("✓ 全局代理已开启 (原设置已备份)")
 

@@ -1050,7 +1050,15 @@ def _config_file_lock(timeout: float = 30.0):
                 pass
             if time.time() > deadline:
                 log("!! 获取配置锁超时, 继续写入 (可能有另一个进程也在改配置)")
-                yield
+                try:
+                    yield
+                finally:
+                    # 超时降级路径也必须清理: 不清理的话, 若另一进程已死,
+                    # 这个孤儿锁要等下一次"过期判定"才有人敢动它。
+                    try:
+                        lock.unlink(missing_ok=True)
+                    except Exception:
+                        pass
                 return
             time.sleep(0.15)
     try:
@@ -1500,6 +1508,66 @@ def mount_best(name: str | None = None, start_if_needed: bool = True,
             return False, name
         set_route_state(name, manual=manual)
         return True, name
+
+
+def mount_route(name: str, *, manual: bool = False,
+                result_at: str = "", result_id: str = "",
+                start_if_needed: bool = True) -> tuple[bool, str]:
+    """挂载指定线路并统一处理"已在线路上"的判定 + mark_mounted。
+
+    **所有**"切到某条线路并记挂载"的地方都走这一个函数 (原来这段
+    `live==name → mark_mounted, 否则 mount_best+mark_mounted` 的判定
+    抄了六份: proxy_test 四处 + gui_backend._do_startup +
+    windoworld_cli._start_proxy, 修一处漏五处)。
+
+    语义:
+    - 核心**已在跑**且 live 已经等于 name → 不再动核心 (不切换、不打断
+      已有连接), 只补 mark_mounted (state 可能落后于核心)。
+    - 否则 mount_best (内部保证核心在跑/启动, 切 BEST+PROXY, 写 route)。
+    - ok 且调用方给了 result_at/result_id → mark_mounted; manual 只对
+      "恢复用户手动选过的线路"为 True (保留手动标记, 见 mark_mounted)。
+
+    返回 (是否挂载成功, 生效线路名)。
+    """
+    ok, got = False, name
+    live = current_route()
+    if core_running() and live and live == name:
+        # 已在这条线路上: 不重复切 (切换会让 mihomo 重放连接, 打断下载)。
+        ok, got = True, name
+    else:
+        ok, got = mount_best(name, start_if_needed=start_if_needed, manual=manual)
+    if ok and (result_at or result_id):
+        mark_mounted(result_at, got, result_id, manual=manual)
+    return ok, got
+
+
+def ensure_mounted_full(proxies: list[dict], best: str, pend_id: str = "",
+                        log_fn=None) -> bool:
+    """持锁完成 write_config → apply_config → mount_route → 按需 mark_mounted。
+
+    `_do_startup` (GUI 启动核心) 与 `_start_proxy` (CLI 启动代理) 原来各
+    抄一份的这段流程的唯一实现。调用方**必须已持有 CORE_LOCK** (两个调用
+    点原本就在 with CORE_LOCK 里做这些事)。
+
+    pend_id = pending_best() 给出的该轮结果标识: 只有本轮结果 (rid 相同)
+    真正生效时才 mark_mounted —— 否则下次启动又会顶一次。
+    """
+    _log = log_fn or log
+    write_config(proxies, best)
+    if not apply_config():
+        return False
+    ok_mnt, _mnt_name = mount_route(best)
+    if ok_mnt and pend_id:
+        try:
+            from proxy_test import read_latest_result  # 延迟导入避免循环依赖
+            data, _b, rid = read_latest_result()
+            if rid and rid == pend_id:
+                mark_mounted(str(data.get("updated_at") or ""), best, rid)
+        except Exception:
+            pass
+    _log(f"已启动代理 127.0.0.1:{MIXED_PORT}  线路: {best}"
+         if ok_mnt else f"核心已启动但挂载线路 {best} 失败")
+    return ok_mnt
 
 
 def ssl_available() -> bool:

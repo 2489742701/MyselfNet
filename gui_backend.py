@@ -30,7 +30,8 @@ import smart_tools
 # 用 pc.RESULT_FILE 这类动态属性访问才能被一起重定向)
 from proxy_common import (
     CORE_LOCK, MIXED_PORT, PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT,
-    apply_config, core_running, current_route, get_system_proxy, load_proxies,
+    apply_config, core_running, current_route, ensure_mounted_full,
+    get_system_proxy, load_proxies,
     load_state, mark_mounted, mount_best, probe_google_via_proxy, save_state,
     set_group, set_route_state, set_system_proxy, stop_core, traffic_snapshot,
     write_config,
@@ -40,33 +41,33 @@ import gui_presenter
 # ---------------------------------------------------------------- 契约: 枚举与文案
 EVENTS = ("log", "status", "testprog", "speed_done", "msg", "nodes")
 
-#: Google 可达性三态 (前端显示文案)。None = 未检测 (核心没跑 / 还没探过)
-GOOGLE_TEXT = {
-    "ok": "✓ Google 可达",
-    "fail": "✗ Google 不可达",
-    "timeout": "… Google 探测超时（未确定）",
-    None: "",
+#: Google 可达性三态 (前端显示文案)。None = 未检测 (核心没跑 / 还没探过)。
+# 单一 dict-of-dict: 四个字段 (完整文案/短文案/提示/颜色等级) 必须同步维护,
+# 合成一份后漏字段在定义处就能看出来, 不会显示错位。
+GOOGLE_VERDICTS = {
+    "ok":      {"text": "✓ Google 可达", "short": "✓ Google 可达",
+                "hint": "经代理访问 Google 正常 (HTTP 204)", "level": "ok"},
+    "fail":    {"text": "✗ Google 不可达", "short": "✗ Google 不可达",
+                "hint": "经代理访问 Google 明确失败 (连接被重置 / HTTP 状态异常)",
+                "level": "fail"},
+    "timeout": {"text": "… Google 探测超时（未确定）", "short": "… Google 未确定",
+                "hint": "探测超时, 结果未确定 —— 这不代表不可达, 稍后会自动重试",
+                "level": "warn"},
+    None:      {"text": "", "short": "",
+                "hint": "未检测 (核心未运行, 或还没探测过)", "level": "muted"},
 }
-GOOGLE_LEVEL = {"ok": "ok", "fail": "fail", "timeout": "warn", None: "muted"}
-#: 顶栏用的短文案 (完整文案见 GOOGLE_TEXT; 三态语义一致)
-GOOGLE_SHORT = {
-    "ok": "✓ Google 可达",
-    "fail": "✗ Google 不可达",
-    "timeout": "… Google 未确定",
-    None: "",
-}
-GOOGLE_HINT = {
-    "ok": "经代理访问 Google 正常 (HTTP 204)",
-    "fail": "经代理访问 Google 明确失败 (连接被重置 / HTTP 状态异常)",
-    "timeout": "探测超时, 结果未确定 —— 这不代表不可达, 稍后会自动重试",
-    None: "未检测 (核心未运行, 或还没探测过)",
-}
+# 兼容旧引用 (快照生成处仍按四个 key 取)
+GOOGLE_TEXT = {k: v["text"] for k, v in GOOGLE_VERDICTS.items()}
+GOOGLE_SHORT = {k: v["short"] for k, v in GOOGLE_VERDICTS.items()}
+GOOGLE_HINT = {k: v["hint"] for k, v in GOOGLE_VERDICTS.items()}
+GOOGLE_LEVEL = {k: v["level"] for k, v in GOOGLE_VERDICTS.items()}
 
 #: 选线模式 (值域来自 proxy_test.SELECT_MODES; 默认 latency)
 MODE_OPTIONS = [{"id": m, "label": pt.MODE_LABELS[m]} for m in pt.SELECT_MODES]
 DEFAULT_MODE = pt.DEFAULT_SELECT_MODE
 
-CONTRACT_VERSION = 1
+# v2: snapshot 新增 "traffic" (实时网速采样) 与 "speed.progress" (下载测速实时进度)
+CONTRACT_VERSION = 2
 
 #: 按文件名猜是不是浏览器 (决定软件盒子里给它挂 --proxy-server 还是环境变量)
 _BROWSER_EXES = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe",
@@ -100,9 +101,11 @@ class Backend:
         self.test_pending_args = None      # 自动测速期间用户点了 → 结束后接力
         self.test_cancel = None            # threading.Event
         self.test_progress = (0.0, "")     # (百分比, 文案)
-        self.test_wait_done = None         # 启动流程等待用的 Event
         self.fetch_running = False
         self._launching = False            # 启动浏览器防连点
+        # 运行态布尔量的锁: busy_ops/fetch_running/_launching 的 check-then-act
+        # (先查再置) 分散在多个线程上, 不加锁最坏会双跑一次 —— 检查+赋值进同一把锁。
+        self._state_lock = threading.Lock()
         self.speed_last = None             # 最近一次后台下载测速 summary
         self.speed_progress = {}           # 后台测速实时进度 {"bytes","max","name","idx","total"}
         self.traffic_last = None           # 最近一次网速采样 {"up","down"} bytes/s
@@ -166,11 +169,12 @@ class Backend:
         bool 置 False, 界面就"以为空闲"了。label 只在开始 (+1) 时设置, 计数归零自动清空
         (界面显示「启动中…/测速中…」等文案用它)。
         """
-        self.busy_ops = max(0, self.busy_ops + delta)
-        if delta > 0 and label:
-            self.busy_label = label
-        if self.busy_ops == 0:
-            self.busy_label = ""
+        with self._state_lock:
+            self.busy_ops = max(0, self.busy_ops + delta)
+            if delta > 0 and label:
+                self.busy_label = label
+            if self.busy_ops == 0:
+                self.busy_label = ""
         self._emit("status")
 
     # ------------------------------------------------------------ 后台任务封装
@@ -430,7 +434,9 @@ class Backend:
     # ------------------------------------------------------------ 命令: 启动 / 停止 / 全局代理
     def cmd_start(self) -> None:
         """启动代理 (或重载核心): 用 resolve_start_route 选线 → 挂载 → 三态出网复核。"""
-        if self.busy_ops:
+        with self._state_lock:
+            busy = self.busy_ops > 0
+        if busy:
             self._log("正在处理上一个操作, 请稍候…")
             return
         self._run_async("启动中…", self._do_start, "backend-start",
@@ -451,23 +457,11 @@ class Backend:
         if not best:
             best = names[0]
         with CORE_LOCK:
-            write_config(proxies, best)
-            if not apply_config():
+            ok_mnt = ensure_mounted_full(proxies, best, pend_id=pend_id,
+                                         log_fn=self._log)
+            if not ok_mnt:
                 self._log("!! 核心启动失败")
                 return
-            if not set_group("BEST", best):
-                self._log(f"!! 核心拒绝了线路切换: {best[:44]}")
-            elif not set_group("PROXY", "BEST"):
-                self._log("!! 核心拒绝了 PROXY → BEST 切换")
-            else:
-                set_route_state(best, manual=False)
-                if pend_id:
-                    try:
-                        data, _b, rid = pt.read_latest_result()
-                        if rid and rid == pend_id:
-                            mark_mounted(str(data.get("updated_at") or ""), best, rid)
-                    except Exception:
-                        pass
         # 启动后的出网复核 (三态): ok 正常 / timeout 未确定(不换线) / fail 才换线
         verdict = None
         try:
@@ -494,7 +488,9 @@ class Backend:
 
     def cmd_stop(self) -> None:
         """关闭代理: 关系统代理 + 停核心。"""
-        if self.busy_ops:
+        with self._state_lock:
+            busy = self.busy_ops > 0
+        if busy:
             self._log("正在处理上一个操作, 请稍候…")
             return
 
@@ -554,14 +550,13 @@ class Backend:
         if self.test_running:
             self.cmd_test_click()
             return
-        if self.fetch_running:
-            self._log("正在拉取节点…")
-            return
-        if self.busy_ops and not self.test_running:
-            # 别的操作在忙 (启动/停止) → 不叠加
-            self._log("正在处理上一个操作, 请稍候…")
-            return
-        self.fetch_running = True
+        with self._state_lock:
+            if self.fetch_running or (self.busy_ops and not self.test_running):
+                # 别的操作在忙 (抓取中 / 启动 / 停止) → 不叠加
+                self._log("正在拉取节点…" if self.fetch_running
+                          else "正在处理上一个操作, 请稍候…")
+                return
+            self.fetch_running = True
 
         def work():
             self._log("开始抓取节点…")
@@ -620,19 +615,22 @@ class Backend:
         self._log("自动测速进行中 —— 不取消它; 本轮结束后会立即重新测速并切到最新最优…")
         self._emit("status")
 
-    def cmd_test(self, remount: bool = True, force: bool = False, auto: bool = False) -> None:
+    def cmd_test(self, remount: bool = True, force: bool = False, auto: bool = False,
+                 wait_done: threading.Event | None = None) -> None:
         """后台测速: 延迟 → 按选线模式选最优并挂载 → 三态出网复核 → 后台测下载速度。
 
         remount=True  测完把本轮最优挂到 BEST/PROXY
         force=True    测完再按最新结果强制重挂 (「重新测速」语义)
         auto=True     启动自动测速: 用户再点测速按钮 = 排队重测, 不会把它取消
+        wait_done     完成通知 Event (显式传入): 测速结束/被拒绝时 set()。
+                      启动流程用它等待首轮测速; 不传则不影响任何等待方。
         """
         if self.test_running:
             if not auto and self.test_pending_args is None:
                 self.test_pending_args = {"remount": remount, "force": force}
                 self._log("测速已在进行中 —— 本轮结束后会立即再测一轮")
-            if self.test_wait_done is not None:
-                self.test_wait_done.set()
+            if wait_done is not None:
+                wait_done.set()
             return
         self.test_running = True
         self.test_auto = bool(auto)
@@ -663,7 +661,6 @@ class Backend:
 
         log_fn = lambda m: self._emit("log", m)
         cancel = self.test_cancel
-        wait_done = self.test_wait_done
 
         def work():
             fin_text = "测速完成"
@@ -842,10 +839,11 @@ class Backend:
         重复拉起 / 反复弹 CMD。启动期置忙碌计数, 状态胶囊显示「正在打开 XX…」;
         失败弹 toast (msg 事件) 而不是只进日志。
         """
-        if self._launching:
-            self._log(f"{kind}正在启动中, 请稍候…")
-            return
-        self._launching = True
+        with self._state_lock:
+            if self._launching:
+                self._log(f"{kind}正在启动中, 请稍候…")
+                return
+            self._launching = True
         self._busy(+1, f"正在打开 {app.get('name') or kind}…")
         self._emit("status")
 
@@ -1030,8 +1028,9 @@ class Backend:
                 self._log("⚠ 检测到另一个 windoworld 副本 (CLI/其它安装目录) 的核心占着 "
                           "9090 端口: 两个版本共用 7890/9090, 同时使用会互抢线路; "
                           "建议只保留一个在运行")
-        except Exception:
-            pass
+        except Exception as e:
+            # 检测失败不是致命问题, 但要留痕: 状态悄悄不一致时至少有日志可查
+            self._log(f"(外部核心检测失败, 跳过: {type(e).__name__}: {e})")
         fetched = ensure_fresh()
         if fetched:
             self._log("✓ 启动时已自动抓取最新节点")
@@ -1043,15 +1042,15 @@ class Backend:
                           "请耐心等待, 进度条会实时更新)…")
             else:
                 self._log("测速结果已过期, 开始自动测速…")
-            self.test_wait_done = threading.Event()
-            self.cmd_test(remount=True, auto=True)
-            ev = self.test_wait_done
+            # 显式 event 传参, 不靠实例属性隐式传递: 旧写法先设 self.test_wait_done
+            # 再调 cmd_test, 若用户此刻手动点了测速, cmd_test 捕获的是新 Event,
+            # 启动流程的 ev.wait(900) 就白等 15 分钟 (cmd_test 内部 set 的是别人的)。
+            ev = threading.Event()
+            self.cmd_test(remount=True, auto=True, wait_done=ev)
             if ev.wait(timeout=900):
                 self._log("启动测速完成")
             else:
                 self._log("!! 测速超时, 按当前线路继续")
-            if self.test_wait_done is ev:
-                self.test_wait_done = None
         if not core_running():
             proxies = load_proxies()
             if proxies:
@@ -1060,19 +1059,10 @@ class Backend:
                 if not best:
                     best = names[0]
                 with CORE_LOCK:
-                    write_config(proxies, best)
-                    if apply_config():
-                        ok_mnt, _ = mount_best(best)
-                        if ok_mnt:
-                            try:
-                                data, _b, rid = pt.read_latest_result()
-                                if pend_id and rid == pend_id:
-                                    mark_mounted(str(data.get("updated_at") or ""), best, rid)
-                            except Exception:
-                                pass
-                            self.live_route = best
-                        self._log(f"{'✓' if ok_mnt else '!!'} 已自动启动代理 "
-                                  f"127.0.0.1:{MIXED_PORT}  线路: {best}")
+                    ok_mnt = ensure_mounted_full(proxies, best, pend_id=pend_id,
+                                                 log_fn=self._log)
+                    if ok_mnt:
+                        self.live_route = best
                     else:
                         self._log("!! 自动启动核心失败")
         else:
@@ -1112,8 +1102,10 @@ class Backend:
                         self.live_route = (info.get("route") or info.get("best")
                                            or self.live_route)
                         self._emit("nodes")
-        except Exception:
-            pass
+        except Exception as e:
+            # "下载最快"模式的重选挂载失败要留痕 —— 否则用户看到测速完成,
+            # 线路却没切过去, 不知道为什么。
+            self._log(f"!! 按下载速度重选线路失败: {type(e).__name__}: {e}")
         self._emit("speed_done", rid, summary)
 
     def _results_stale(self) -> bool:

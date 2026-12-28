@@ -58,7 +58,7 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 
 ```jsonc
 {
-  "version": 1,
+  "version": 2,
   "core": {
     "running": true,            // 核心在线 (轮询缓存; 3 秒一次, 操作后立刻校正)
     "route": "节点1",            // 核心实际生效的线路 (live_route > state.route > state.best)
@@ -96,8 +96,14 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
   "speed": {                     // 后台下载测速 (异步, 不阻塞连接/界面, 不改线路)
     "pending": false,            // 后台下载测速线程是否在跑
     "fastest": "节点2",           // 最近一轮最快的节点 (完成后才有)
-    "fastest_mbps": 52.1
+    "fastest_mbps": 52.1,
+    "progress": {                // 下载测速实时进度 (v2 新增; 无任务时为空对象)
+      "bytes": 123456,           // 当前节点已下载字节; (-1,total,name)=第 i/total 个节点测完
+      "max_bytes": 2097152,      // 本节点目标字节数 (算百分比用)
+      "name": "节点2"            // 正在测的节点名
+    }
   },
+  "traffic": {"up": 10240, "down": 524288},   // v2 新增: 实时网速采样 bytes/s (轮询线程每 2s 采一次; 核心不在线时为 0)
   "fetch": {"running": false},   // 「拉取测速」的抓取阶段是否在跑
   "busy": {"count": 0, "active": false, "label": ""},   // label 如 "启动中…" / "测速中…" / "拉取节点中…"
   "launching": false,            // 「打开 Edge」是否正在启动 (防连点)

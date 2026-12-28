@@ -35,7 +35,7 @@ from proxy_common import (
     PARTIAL_FILE, RESULT_FILE, SITE_TAGS_FILE, SPEEDTEST_PORT, SPEED_TEST_URL, TEST_SITES,
     apply_config, as_delay, check_github_via_proxy, check_google_via_proxy, core_running,
     current_best, current_route, delay_test,
-    group_now, load_proxies, load_state, log, mark_mounted, mount_best,
+    group_now, load_proxies, load_state, log, mark_mounted, mount_best, mount_route,
     PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, probe_exit,
     proxy_identity, record_results, save_state, set_group, set_route_state, write_config,
 )
@@ -195,10 +195,19 @@ def measure_download(name: str, timeout: float = 10.0, max_bytes: int = 2 * 1024
             "seconds": round(secs, 2)}
 
 
-def _min_delay(r: dict) -> int:
+def min_delay(r: dict) -> int:
+    """一行测速结果里能用的最小延迟 (ms); 两站都没测出来 → 10**9 (排最后)。
+
+    唯一口径: GUI 列表 / CLI 列表 / pick_best 排序全都走这一个函数,
+    将来改排序口径 (比如加权) 只改这里。
+    """
     ds = [_as_delay(r.get("delay_G")), _as_delay(r.get("delay_H"))]
     ds = [x for x in ds if x is not None]
     return min(ds) if ds else 10 ** 9
+
+
+# 旧名保留 (项目内部既有调用点), 语义与 min_delay 完全一致。
+_min_delay = min_delay
 
 
 def _tags_of(r: dict) -> list:
@@ -314,10 +323,7 @@ def result_id(data: dict) -> str:
 
 def read_latest_result() -> tuple[dict, dict | None, str]:
     """读最新一轮测速结果, 返回 (原始数据, 最优线路, 该轮唯一标识)。"""
-    try:
-        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}, None, ""
+    data = _read_result_file()
     if not isinstance(data, dict):
         return {}, None, ""
     results = data.get("results") or []
@@ -382,17 +388,9 @@ def remount_latest_best(log_fn=None) -> tuple[bool, str]:
     if not best:
         return False, "测速结果里没有可用线路"
     result_at = str(data.get("updated_at") or "")
-    # 核心实际生效的线路已经是这条 → 无需重复切换。
-    # 但仍要写 state["route"], 因为 state 可能落后于核心 (比如核心被别人改了)。
-    live = current_route()
-    if live and live == best["name"]:
-        _log(f"✓ 当前线路已是最新最优: {best['name'][:44]}")
-        mark_mounted(result_at, best["name"], rid)
-        return True, best["name"]
-    ok, name = mount_best(best["name"])
+    ok, name = mount_route(best["name"], result_at=result_at, result_id=rid)
     if ok:
         _log(f"✓ 已重新挂载最新最优线路: {name[:44]}")
-        mark_mounted(result_at, name, rid)
     else:
         _log(f"!! 重新挂载失败: {name[:44]} (核心未运行或 API 拒绝)")
     return ok, name
@@ -438,17 +436,18 @@ def ensure_latest_mounted(log_fn=None, start_if_needed: bool = True) -> tuple[bo
             if want and want != live:
                 # manual=True: 恢复的是用户手动选过的线路, 必须保留手动标记,
                 # 否则 state["manual"] 被清成 False, 下次启动又会被顶掉。
-                ok2, _ = mount_best(want, start_if_needed=False, manual=bool(st.get("manual")))
+                ok2, _ = mount_route(want, start_if_needed=False,
+                                     manual=bool(st.get("manual")))
                 if ok2:
                     _log(f"核心当前线路 {live[:24]} 与记录的不一致, 已恢复为 {want[:24]}")
                     return True, want
                 # 用户选的那条可能已经不在节点列表里了 (节点每天都在换)
                 # → 回落到最新最优, 别让界面停在一条已经失效的线路上。
                 _log(f"恢复用户线路失败 ({want[:24]}), 改用最新最优")
-                ok3, mnt = mount_best(name, start_if_needed=False)
+                ok3, mnt = mount_route(name, start_if_needed=False,
+                                       result_at=result_at, result_id=rid)
                 if ok3:
                     _log(f"✓ 已挂载最新最优线路: {mnt[:44]}")
-                    mark_mounted(result_at, mnt, rid)
                     return True, mnt
         return True, name
     if live == name:
@@ -456,12 +455,10 @@ def ensure_latest_mounted(log_fn=None, start_if_needed: bool = True) -> tuple[bo
         mark_mounted(result_at, name, rid)
         return True, name
     _log(f"当前线路与最新最优不一致 ({live[:24] or '无'} → {name[:24]}), 重新挂载最新最优")
-    ok, mounted = mount_best(name, start_if_needed=start_if_needed)
+    ok, mounted = mount_route(name, start_if_needed=start_if_needed,
+                              result_at=result_at, result_id=rid)
     if ok:
         _log(f"✓ 已挂载最新最优线路: {mounted[:44]}")
-        # 记下"这一轮结果已挂载" —— 不记的话, 每次启动都会重新顶一次,
-        # 界面上的"最新最优未挂载"提示会一直亮着。
-        mark_mounted(result_at, mounted, rid)
     else:
         _log(f"!! 挂载最新最优线路失败: {mounted[:44]} (核心未运行或 API 拒绝)")
     return ok, mounted
@@ -602,18 +599,15 @@ def apply_select_mode(mode, log_fn=None, mount: bool = True) -> dict:
     _log(f"选线模式已切换为「{label}」 → 选出的线路: {name[:44]}")
     switched = False
     if mount and core_running():
-        if current_route() == name:
-            if rid:
-                mark_mounted(str(data.get("updated_at") or ""), name, rid, manual=False)
+        result_at = str(data.get("updated_at") or "")
+        ok, got = mount_route(name, result_at=result_at, result_id=rid or "",
+                              manual=False)
+        if ok:
+            switched = current_route() == name
+            if switched:
+                _log(f"✓ 已按「{label}」切换到: {name[:44]}")
         else:
-            ok, got = mount_best(name)
-            if ok:
-                switched = True
-                if rid:
-                    mark_mounted(str(data.get("updated_at") or ""), got, rid, manual=False)
-                _log(f"✓ 已按「{label}」切换到: {got[:44]}")
-            else:
-                _log(f"!! 按「{label}」切换线路失败: {got[:44]} (核心未运行或 API 拒绝)")
+            _log(f"!! 按「{label}」切换线路失败: {got[:44]} (核心未运行或 API 拒绝)")
     return {"mode": m, "label": label, "best": name,
             "route": name if switched or current_route() == name else current_route(),
             "switched": switched, "error": None}
@@ -661,11 +655,16 @@ def cancel_speed(wait: bool = True, timeout: float = 5.0) -> None:
 
 
 def _current_result_id() -> str:
+    data = _read_result_file()
+    return str(data.get("result_id") or data.get("updated_at") or "") if data else ""
+
+
+def _read_result_file() -> dict | None:
+    """读最新一轮测速结果; 文件缺失/损坏返回 None (调用方自己决定怎么兜底)。"""
     try:
-        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-        return str(data.get("result_id") or data.get("updated_at") or "")
+        return json.loads(RESULT_FILE.read_text(encoding="utf-8"))
     except Exception:
-        return ""
+        return None
 
 
 def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
@@ -681,9 +680,8 @@ def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
     返回 {"ok", "measured", "fastest", "fastest_mbps", "stale", "error", "result_id"}
     """
     _log = log_fn or log
-    try:
-        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-    except Exception:
+    data = _read_result_file()
+    if not data:
         return {"ok": False, "measured": 0, "error": "没有测速结果"}
     rid = str(data.get("result_id") or data.get("updated_at") or "")
     if result_id and rid != str(result_id):
@@ -739,10 +737,7 @@ def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
         return {"ok": False, "measured": measured, "stale": True,
                 "error": "新一轮测速已开始, 本轮下载测速结果未写入"}
     # 写回前再确认一次: 只有结果文件里**仍是这一轮**才合并写回
-    try:
-        fresh = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        fresh = None
+    fresh = _read_result_file()
     if not fresh or str(fresh.get("result_id") or fresh.get("updated_at") or "") != rid:
         return {"ok": False, "measured": measured, "stale": True,
                 "error": "新一轮测速已开始, 本轮下载测速结果未写入"}
@@ -828,6 +823,95 @@ def spawn_speed_phase(result_id: str | None = None, top: int = 8, log_fn=None,
         return True
 
 
+def _run_test_all_dead(ctx: dict, results: list[dict]) -> dict:
+    """run_test 全部节点不可用路径: 不覆盖历史好结果, 按需归还核心。"""
+    _log = ctx["log"]
+    names = ctx["names"]
+    alive_only = ctx["alive_only"]
+    _log("!! 所有节点均不可用 (可能本机网络受限或节点已失效)")
+    if alive_only:
+        alive = {"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "runner": "github-actions",
+                 "total": len(names), "google_ok": 0, "github_ok": 0, "both_ok": 0, "alive": []}
+        _atomic_write_json(ALIVE_FILE, alive)
+        if not ctx["core_was_running"]:
+            stop_core()
+        return {"ok": False, "summary": alive, "error": "所有节点均不可用"}
+    # 全部不可用时 **不要覆盖** 之前的好结果 (否则一次网络抖动就把历史清空,
+    # 界面会变成"暂无可用节点", 也不知道上次选中的哪条线路)
+    try:
+        old = _read_result_file() or {}
+        old_ok = sum(1 for r in old.get("results", []) if r.get("ok"))
+    except Exception:
+        old_ok = 0
+    if old_ok <= 0:
+        _atomic_write_json(RESULT_FILE, {"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                         "total": len(names), "ok": 0, "results": results})
+    else:
+        _log(f"(保留上次测速结果: 原有 {old_ok} 个可用节点)")
+    if not ctx["core_was_running"]:
+        stop_core()
+    return {"ok": False, "summary": {"total": len(names)}, "error": "所有节点均不可用"}
+
+
+def _run_test_on_cancel(ctx: dict, rid: str, results: list[dict]) -> dict:
+    """run_test 取消路径: 存断点缓存 + 归还拉起的核心, 不动线路与历史结果。"""
+    _log = ctx["log"]
+    _log("!! 已取消: 本轮结果不写入, 保留原有线路与测速结果")
+    # 断点缓存: 把已测过的节点结果存下来 (同一个 rid), 下次测速自动续上 ——
+    # 用户中途关掉/取消后不用从 0% 重新测。缓存不写失效表/历史结果, 无副作用。
+    tested = [r for r in results if r.get("tested")]
+    if tested:
+        _atomic_write_json(PARTIAL_FILE, {
+            "result_id": rid, "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "total": len(ctx["names"]), "tested": len(tested), "results": tested})
+        _log(f"(已缓存 {len(tested)} 个节点的测速进度, 下次测速将从这里继续)")
+    if not ctx["core_was_running"]:
+        # 是我们把核心拉起来的 → 收回去, 别让"已取消"留下一个
+        # 明明没在用的代理核心在后台跑着。
+        stop_core()
+    return {"ok": False, "summary": {}, "error": "已取消", "cancelled": True}
+
+
+def _run_test_prepare(ctx: dict) -> dict | None:
+    """run_test 阶段0: 加载节点 → 写配置 → 起核心。
+
+    调用方 (run_test) 已持有 CORE_LOCK。返回 None 表示流程应直接结束
+    (early 返回值在 ctx["early"]), 否则把 proxies/names/idents/
+    core_was_running 塞回 ctx。
+    """
+    _log = ctx["log"]
+    proxies = load_proxies()
+    if not proxies:
+        ctx["early"] = {"ok": False, "summary": {}, "error": "没有可用节点, 先运行 python fetch_nodes.py"}
+        return None
+    names = [p["name"] for p in proxies]
+    if ctx["limit"] > 0:
+        names = names[:ctx["limit"]]
+    _log(f"节点总数 {len(proxies)}, 本次测试 {len(names)} × 2 站点 (Google / GitHub)")
+
+    # 写配置前先读一次最新 state, 避免用旧快照把 secret 抹掉。
+    # BEST 组成员用**实际生效的线路** (route), 不用 state["best"]:
+    # 用户手动换过线路时, 用 best 写配置会让核心默认切回 best,
+    # 测速过程中用户的线路被静默顶掉。
+    state = load_state()
+    cur_best = state.get("route") or state.get("best")
+    write_config(proxies, cur_best if cur_best in [p["name"] for p in proxies] else None)
+    cancel = ctx["cancel"]
+    if cancel is not None and cancel.is_set():
+        ctx["early"] = {"ok": False, "summary": {}, "error": "已取消"}
+        return None
+    # 用 apply_config 而不是 start_core: 核心已在跑时, start_core 直接返回 True
+    # 而不重载配置 —— 新节点根本没进核心配置, delay_test 全部 404,
+    # 结果就是"所有节点都失效"被误记进失效表。
+    core_was_running = core_running()
+    if not apply_config():
+        ctx["early"] = {"ok": False, "summary": {}, "error": "核心启动失败"}
+        return None
+    ctx.update(proxies=proxies, names=names, core_was_running=core_was_running,
+               idents={p["name"]: proxy_identity(p) for p in proxies})
+    return ctx
+
+
 def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000,
              top: int = 8, do_speed: bool = True, alive_only: bool = False,
              progress=None, cancel=None, log_fn=None, mount: bool = True,
@@ -860,33 +944,17 @@ def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000
     rid = f"{time.time():.6f}"
 
     with CORE_LOCK:
-        proxies = load_proxies()
-        if not proxies:
-            return {"ok": False, "summary": {}, "error": "没有可用节点, 先运行 python fetch_nodes.py"}
-        names = [p["name"] for p in proxies]
-        if limit > 0:
-            names = names[:limit]
-        _log(f"节点总数 {len(proxies)}, 本次测试 {len(names)} × 2 站点 (Google / GitHub)")
-
-        # 写配置前先读一次最新 state, 避免用旧快照把 secret 抹掉。
-        # BEST 组成员用**实际生效的线路** (route), 不用 state["best"]:
-        # 用户手动换过线路时, 用 best 写配置会让核心默认切回 best,
-        # 测速过程中用户的线路被静默顶掉。
-        state = load_state()
-        cur_best = state.get("route") or state.get("best")
-        write_config(proxies, cur_best if cur_best in [p["name"] for p in proxies] else None)
-        if cancel is not None and cancel.is_set():
-            return {"ok": False, "summary": {}, "error": "已取消"}
-        # 用 apply_config 而不是 start_core: 核心已在跑时, start_core 直接返回 True
-        # 而不重载配置 —— 新节点根本没进核心配置, delay_test 全部 404,
-        # 结果就是"所有节点都失效"被误记进失效表。
-        core_was_running = core_running()
-        if not apply_config():
-            return {"ok": False, "summary": {}, "error": "核心启动失败"}
+        ctx = {"limit": limit, "cancel": cancel, "log": _log,
+               "select_mode": select_mode, "mount": mount, "verify_exit": verify_exit,
+               "do_speed": do_speed, "alive_only": alive_only, "top": top,
+               "async_speed": async_speed, "speed_progress": speed_progress}
+        if _run_test_prepare(ctx) is None:
+            return ctx["early"]
+        proxies = ctx["proxies"]; names = ctx["names"]
+        core_was_running = ctx["core_was_running"]; idents = ctx["idents"]
 
         t0 = time.time()
         _log("== 阶段1: Google / GitHub 双站点延迟测试 ==")
-        idents = {p["name"]: proxy_identity(p) for p in proxies}
 
         # ---- 断点续测: 上一轮被取消时, 已测过的节点结果还在 PARTIAL_FILE 里。
         # 直接把它们的延迟结果带进来, 只测没测过的 —— 用户中途关掉再打开,
@@ -925,20 +993,7 @@ def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000
         # 取消: 到此为止就停手 —— 不更新失效表、不覆盖历史结果、不动线路。
         # 否则用户看到"已取消", 实际线路已经被切了、历史结果也毁了。
         if cancel is not None and cancel.is_set():
-            _log("!! 已取消: 本轮结果不写入, 保留原有线路与测速结果")
-            # 断点缓存: 把已测过的节点结果存下来 (同一个 rid), 下次测速自动续上 ——
-            # 用户中途关掉/取消后不用从 0% 重新测。缓存不写失效表/历史结果, 无副作用。
-            tested = [r for r in results if r.get("tested")]
-            if tested:
-                _atomic_write_json(PARTIAL_FILE, {
-                    "result_id": rid, "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "total": len(names), "tested": len(tested), "results": tested})
-                _log(f"(已缓存 {len(tested)} 个节点的测速进度, 下次测速将从这里继续)")
-            if not core_was_running:
-                # 是我们把核心拉起来的 → 收回去, 别让"已取消"留下一个
-                # 明明没在用的代理核心在后台跑着。
-                stop_core()
-            return {"ok": False, "summary": {}, "error": "已取消", "cancelled": True}
+            return _run_test_on_cancel(ctx, rid, results)
 
         # 更新失效表: 测通即恢复; 只有连续失败达到阈值才拉黑 (好节点不会被误删)
         try:
@@ -952,29 +1007,7 @@ def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000
             _log(f"更新失效表失败: {e}")
 
         if not any(r["ok"] for r in results):
-            _log("!! 所有节点均不可用 (可能本机网络受限或节点已失效)")
-            if alive_only:
-                alive = {"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "runner": "github-actions",
-                         "total": len(names), "google_ok": 0, "github_ok": 0, "both_ok": 0, "alive": []}
-                _atomic_write_json(ALIVE_FILE, alive)
-                if not core_was_running:
-                    stop_core()
-                return {"ok": False, "summary": alive, "error": "所有节点均不可用"}
-            # 全部不可用时 **不要覆盖** 之前的好结果 (否则一次网络抖动就把历史清空,
-            # 界面会变成"暂无可用节点", 也不知道上次选中的哪条线路)
-            try:
-                old = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-                old_ok = sum(1 for r in old.get("results", []) if r.get("ok"))
-            except Exception:
-                old_ok = 0
-            if old_ok <= 0:
-                _atomic_write_json(RESULT_FILE, {"updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                                 "total": len(names), "ok": 0, "results": results})
-            else:
-                _log(f"(保留上次测速结果: 原有 {old_ok} 个可用节点)")
-            if not core_was_running:
-                stop_core()
-            return {"ok": False, "summary": {"total": len(names)}, "error": "所有节点均不可用"}
+            return _run_test_all_dead(ctx, results)
 
         # 站点标签摘要 (保留缓存)
         tags_summary = {
@@ -1007,142 +1040,190 @@ def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000
                 stop_core()
             return {"ok": True, "summary": alive, "error": None}
 
-        # 选线: 按当前选线模式 (默认 延迟最低) 从本轮结果里选最优 —— 不再用下载速度选。
-        # 选完立刻挂载 → 连接可用; 下载速度等挂载之后再异步测 (只记录, 不影响线路)。
-        mode = normalize_select_mode(select_mode if select_mode is not None else get_select_mode())
-        best = pick_best(results, mode)
-        if not best:
-            return {"ok": False, "summary": {}, "error": "未选出可用线路"}
-        _log(f"== 最优线路(按「{MODE_LABELS[mode]}」): {best['name']}  "
-             f"标签 {'/'.join(_tags_of(best))}  "
-             f"G {best['delay_G'] or '-'}ms  H {best['delay_H'] or '-'}ms ==")
+        # 选线 + 挂载 + 结果落盘 + 出网复核 + 下载测速 + 归还核心: _run_test_finish
+        finish = _run_test_finish(ctx, rid, results, ok_g, ok_h, ok_both)
+        if isinstance(finish, dict) and finish.get("early"):
+            return finish["early"]
+        return finish
 
-        # 切到最优线路: 先保证核心在跑, 再切组; 失败要如实报错, 不能静默吞掉
-        mounted = False
-        if mount:
-            ok_mnt, mnt_name = mount_best(best["name"])
-            mounted = ok_mnt
-            if ok_mnt:
-                _log(f"✓ 已切换到最优线路: {mnt_name[:44]}")
-            else:
-                _log(f"!! 切换最优线路失败: {mnt_name[:44]} (核心未运行或 API 拒绝)")
-        else:
-            _log("(本次不切换线路, 只记录结果)")
 
-        # 只写自己关心的字段 (save_state 是合并语义) —— 传整份快照会把
-        # 读到那一刻的旧值一起写回, 覆盖掉别的线程刚写的字段 (如 auto_last_fetch_day)。
-        now = time.strftime("%Y-%m-%d %H:%M:%S")
-        # 本轮结果的唯一标识: 高精度时间戳。同一秒内跑两轮测速时
-        # updated_at 字符串相同, 只有它能区分"哪一轮" → 决定要不要重新挂载。
-        rid = f"{time.time():.6f}"
-        # 延迟一律存成 int —— GUI 读 best_delay_G/best_delay_H 时是按两个
-        # 变量解包的, 存 list 会直接 ValueError: too many values to unpack。
-        best_dg = _as_delay(best.get("delay_G"))
-        best_dh = _as_delay(best.get("delay_H"))
-        save_state({
-            "best": best["name"],
-            "best_tags": _tags_of(best),
-            "best_delay": best_dg if best_dg is not None else best_dh,
-            "best_delay_G": best_dg,
-            "best_delay_H": best_dh,
-            "best_mbps": best.get("mbps", 0),
-            "tested_at": now,
-            "ok_g": ok_g,
-            "ok_h": ok_h,
-            "ok_both": ok_both,
-            "total": len(names),
-            # 选线模式 + 本轮结果标识 (后台下载测速靠 result_id 判断"本轮还是不是最新")
-            "select_mode": mode,
-            "result_id": rid,
-            # 记下本轮测速时间: 调度器靠它判断"要不要再测", 不记的话启动后 30 秒
-            # 就会把刚做过的测速再来一遍。
-            "auto_last_test": time.time(),
-        })
+def _run_test_pick(ctx: dict, results: list[dict]) -> dict | None:
+    """按选线模式选最优; 选不出时把 early 返回值放进 ctx 并返回 None。"""
+    _log = ctx["log"]
+    mode = normalize_select_mode(ctx["select_mode"] if ctx["select_mode"] is not None
+                                 else get_select_mode())
+    best = pick_best(results, mode)
+    if not best:
+        ctx["early"] = {"ok": False, "summary": {}, "error": "未选出可用线路"}
+        return None
+    _log(f"== 最优线路(按「{MODE_LABELS[mode]}」): {best['name']}  "
+         f"标签 {'/'.join(_tags_of(best))}  "
+         f"G {best['delay_G'] or '-'}ms  H {best['delay_H'] or '-'}ms ==")
+    ctx["mode"] = mode
+    return best
 
-        _atomic_write_json(RESULT_FILE, {
-            "updated_at": now, "result_id": rid, "total": len(names),
-            "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both, "best": best,
-            "select_mode": mode, "results": results,
-        })
-        # 正式结果落盘 → 断点缓存使命完成, 删掉 (别让过期的缓存误导下一轮)
-        try:
-            PARTIAL_FILE.unlink(missing_ok=True)
-        except Exception:
-            pass
-        _atomic_write_json(BEST_FILE, {
-            "name": best["name"], "tags": _tags_of(best),
-            "delay_ms_G": best["delay_G"], "delay_ms_H": best["delay_H"],
-            "mbps": best.get("mbps", 0), "updated_at": now,
-        })
-        # 标记"本轮结果已挂载" —— 启动流程靠它判断要不要再挂一次。
-        # **只在真的挂上时才标记**: mount=False (定时测速时核心没跑) 不能标记,
-        # 否则这一轮结果永远不会再被挂载, 用户启动后拿到的还是旧线路。
-        if mounted:
-            mark_mounted(now, best["name"], rid)
-        elif mount:
-            # 挂载失败了: 也不标记, 让启动流程 / 下次「重新测速」再试一次
-            save_state({"mounted_best_at": "", "mounted_result_id": ""})
 
-        # 真实出网复核 (三态 ok / fail / timeout): 上面测出的"最优"只是 API 延迟口径;
-        # 7890 实际出网是否通要单独探。**只有确定不通才换线**, 超时视为"未确定"。
-        exit_verdict = None
-        exit_ok = None
-        route_name = best["name"]
-        if mounted and verify_exit:
-            try:
-                r_exit = verify_exit_failover(log_fn=_log, delay=0.2, names=None)
-                exit_verdict = r_exit["verdict"]
-                exit_ok = (exit_verdict == PROBE_OK)
-                if exit_verdict == PROBE_TIMEOUT:
-                    _log("出网探测超时 (未确定): 不能判定为不可达, 保持当前线路")
-                elif exit_verdict == PROBE_OK and r_exit.get("switched"):
-                    route_name = r_exit["route"]
-                    _log(f"真实出网复核: 测速最优 {best['name'][:32]} 不可达, "
-                         f"已换到 {route_name[:32]}")
-                    # 换线后"这一轮结果已挂载"仍成立 (route 已对齐可出网候选);
-                    # mounted_result_id 保持为 rid, 下次启动不会又切回测速最优。
-                    mark_mounted(now, route_name, rid, manual=False)
-                elif exit_verdict == PROBE_FAIL:
-                    _log("!! 测速选出的最优线路真实出网不通, 候选线路也没能出网")
-            except Exception as e:
-                _log(f"!! 真实出网复核失败: {type(e).__name__}: {e}")
+def _run_test_mount_best(ctx: dict, best: dict, now: str, rid: str) -> bool:
+    """把本轮最优挂载到 BEST/PROXY; 返回是否挂上。
 
-        # 阶段3: 下载测速 —— 连接已经可用 (线路已挂载) 之后才做。
-        # 异步 (默认): 放到后台线程, 不阻塞返回 / UI / 连接; 只写速度字段, 不影响线路。
-        speed_pending = False
-        speed_info = None
-        if do_speed and not alive_only and (core_was_running or mounted):
-            if async_speed:
-                speed_pending = spawn_speed_phase(rid, top=top, log_fn=_log,
-                                                  progress=speed_progress)
-                if speed_pending:
-                    _log("== 阶段3: 下载速度测速已在后台开始 "
-                         "(不阻塞连接/界面, 不影响当前线路; 结果只用于展示与「下载最快」模式) ==")
-            else:
-                _log(f"== 阶段3: 下载速度实测 (前 {top} 个候选) ==")
-                speed_info = run_speed_phase(rid, top=top, cancel=cancel, log_fn=_log,
-                                             progress=speed_progress)
-                if speed_info.get("ok"):
-                    _log(f"下载测速完成: 最快 {str(speed_info.get('fastest', ''))[:36]} "
-                         f"{speed_info.get('fastest_mbps', 0)} Mbps")
-                elif speed_info.get("error"):
-                    _log(f"下载测速: {speed_info.get('error')}")
+    切到最优线路: mount_route 内部保证核心在跑; 失败要如实报错, 不能静默吞掉。
+    mark_mounted 也由 mount_route 完成 —— **只在真的挂上时才标记**:
+    mount=False (定时测速时核心没跑) 不能标记, 否则这一轮结果永远
+    不会再被挂载, 用户启动后拿到的还是旧线路。
+    """
+    _log = ctx["log"]
+    if not ctx["mount"]:
+        _log("(本次不切换线路, 只记录结果)")
+        return False
+    ok_mnt, mnt_name = mount_route(best["name"], result_at=now, result_id=rid)
+    if ok_mnt:
+        _log(f"✓ 已切换到最优线路: {mnt_name[:44]}")
+    else:
+        _log(f"!! 切换最优线路失败: {mnt_name[:44]} (核心未运行或 API 拒绝)")
+    return ok_mnt
 
-        # mount=False (定时测速, 核心没跑): **不能停核心** —— 用户可能正在用。
-        # 但如果核心本来就没在跑, 而我们为了测速把它拉起来了, 就该收回去:
-        # 否则"用户关了代理"会被测速流程复活成"代理开着"。
-        if not core_was_running and not mounted:
-            stop_core()
-            _log("核心原本未运行, 测速结束后已关闭")
-        _log(f"已保存: {BEST_FILE} / {RESULT_FILE} / {SITE_TAGS_FILE}")
-        return {"ok": True, "summary": {"best": best["name"], "total": len(names),
-                                        "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both,
-                                        "mounted": mounted, "route": route_name,
-                                        "exit_ok": exit_ok, "exit_verdict": exit_verdict,
-                                        "select_mode": mode, "result_id": rid,
-                                        "speed_pending": speed_pending,
-                                        "speed": speed_info},
-                "error": None}
+
+def _run_test_save_results(ctx: dict, rid: str, results: list[dict], best: dict,
+                           ok_g: int, ok_h: int, ok_both: int, mounted: bool) -> None:
+    """落盘三件套: state (best_* 字段) / RESULT_FILE / BEST_FILE, 并清断点缓存。"""
+    names = ctx["names"]
+    now = ctx["now"]
+    mode = ctx["mode"]
+    # 只写自己关心的字段 (save_state 是合并语义) —— 传整份快照会把
+    # 读到那一刻的旧值一起写回, 覆盖掉别的线程刚写的字段 (如 auto_last_fetch_day)。
+    # 延迟一律存成 int —— GUI 读 best_delay_G/best_delay_H 时是按两个
+    # 变量解包的, 存 list 会直接 ValueError: too many values to unpack。
+    best_dg = _as_delay(best.get("delay_G"))
+    best_dh = _as_delay(best.get("delay_H"))
+    save_state({
+        "best": best["name"],
+        "best_tags": _tags_of(best),
+        "best_delay": best_dg if best_dg is not None else best_dh,
+        "best_delay_G": best_dg,
+        "best_delay_H": best_dh,
+        "best_mbps": best.get("mbps", 0),
+        "tested_at": now,
+        "ok_g": ok_g,
+        "ok_h": ok_h,
+        "ok_both": ok_both,
+        "total": len(names),
+        # 选线模式 + 本轮结果标识 (后台下载测速靠 result_id 判断"本轮还是不是最新")
+        "select_mode": mode,
+        "result_id": rid,
+        # 记下本轮测速时间: 调度器靠它判断"要不要再测", 不记的话启动后 30 秒
+        # 就会把刚做过的测速再来一遍。
+        "auto_last_test": time.time(),
+    })
+    _atomic_write_json(RESULT_FILE, {
+        "updated_at": now, "result_id": rid, "total": len(names),
+        "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both, "best": best,
+        "select_mode": mode, "results": results,
+    })
+    # 正式结果落盘 → 断点缓存使命完成, 删掉 (别让过期的缓存误导下一轮)
+    try:
+        PARTIAL_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+    _atomic_write_json(BEST_FILE, {
+        "name": best["name"], "tags": _tags_of(best),
+        "delay_ms_G": best["delay_G"], "delay_ms_H": best["delay_H"],
+        "mbps": best.get("mbps", 0), "updated_at": now,
+    })
+    # (mark_mounted 已由 mount_route 在挂载时完成; 这里只处理挂载失败的清标记)
+    if not mounted and ctx["mount"]:
+        # 挂载失败了: 清掉旧标记, 让启动流程 / 下次「重新测速」再试一次
+        save_state({"mounted_best_at": "", "mounted_result_id": ""})
+
+
+def _run_test_verify_exit(ctx: dict, best: dict, now: str, rid: str) -> tuple[str | None, str]:
+    """真实出网复核 (三态 ok / fail / timeout); 返回 (verdict, 实际生效线路名)。
+
+    上面测出的"最优"只是 API 延迟口径; 7890 实际出网是否通要单独探。
+    **只有确定不通才换线**, 超时视为"未确定"。换线后"这一轮结果已挂载"
+    仍成立 (route 已对齐可出网候选); mounted_result_id 保持为 rid。
+    """
+    _log = ctx["log"]
+    route_name = best["name"]
+    if not (ctx["mounted"] and ctx["verify_exit"]):
+        return None, route_name
+    try:
+        r_exit = verify_exit_failover(log_fn=_log, delay=0.2, names=None)
+        verdict = r_exit["verdict"]
+        if verdict == PROBE_TIMEOUT:
+            _log("出网探测超时 (未确定): 不能判定为不可达, 保持当前线路")
+        elif verdict == PROBE_OK and r_exit.get("switched"):
+            route_name = r_exit["route"]
+            _log(f"真实出网复核: 测速最优 {best['name'][:32]} 不可达, "
+                 f"已换到 {route_name[:32]}")
+            mark_mounted(now, route_name, rid, manual=False)
+        elif verdict == PROBE_FAIL:
+            _log("!! 测速选出的最优线路真实出网不通, 候选线路也没能出网")
+        return verdict, route_name
+    except Exception as e:
+        _log(f"!! 真实出网复核失败: {type(e).__name__}: {e}")
+        return None, route_name
+
+
+def _run_test_speed(ctx: dict, rid: str) -> tuple[bool, dict | None]:
+    """阶段3 下载测速; 返回 (speed_pending, speed_info)。
+
+    异步 (默认): 后台线程, 不阻塞返回 / UI / 连接; 只写速度字段, 不影响线路。
+    """
+    _log = ctx["log"]
+    if not (ctx["do_speed"] and not ctx["alive_only"]
+            and (ctx["core_was_running"] or ctx["mounted"])):
+        return False, None
+    if ctx["async_speed"]:
+        pending = spawn_speed_phase(rid, top=ctx["top"], log_fn=_log,
+                                    progress=ctx["speed_progress"])
+        if pending:
+            _log("== 阶段3: 下载速度测速已在后台开始 "
+                 "(不阻塞连接/界面, 不影响当前线路; 结果只用于展示与「下载最快」模式) ==")
+        return pending, None
+    _log(f"== 阶段3: 下载速度实测 (前 {ctx['top']} 个候选) ==")
+    info = run_speed_phase(rid, top=ctx["top"], cancel=ctx["cancel"], log_fn=_log,
+                           progress=ctx["speed_progress"])
+    if info.get("ok"):
+        _log(f"下载测速完成: 最快 {str(info.get('fastest', ''))[:36]} "
+             f"{info.get('fastest_mbps', 0)} Mbps")
+    elif info.get("error"):
+        _log(f"下载测速: {info.get('error')}")
+    return False, info
+
+
+def _run_test_finish(ctx: dict, rid: str, results: list[dict],
+                     ok_g: int, ok_h: int, ok_both: int) -> dict:
+    """run_test 后半段: 选线 → 挂载 → 落盘 → 出网复核 → 下载测速 → 收尾。"""
+    _log = ctx["log"]
+    best = _run_test_pick(ctx, results)
+    if best is None:
+        return {"early": ctx["early"]}
+    now = ctx["now"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    # 本轮结果的唯一标识 (rid 由 run_test 在测速前生成后传入): 同一秒内跑两轮
+    # 测速时 updated_at 字符串相同, 只有它能区分"哪一轮" → 决定要不要重新挂载。
+    ctx["mounted"] = _run_test_mount_best(ctx, best, now, rid)
+
+    _run_test_save_results(ctx, rid, results, best, ok_g, ok_h, ok_both, ctx["mounted"])
+    exit_verdict, route_name = _run_test_verify_exit(ctx, best, now, rid)
+    exit_ok = None if exit_verdict is None else (exit_verdict == PROBE_OK)
+    speed_pending, speed_info = _run_test_speed(ctx, rid)
+
+    # mount=False (定时测速, 核心没跑): **不能停核心** —— 用户可能正在用。
+    # 但如果核心本来就没在跑, 而我们为了测速把它拉起来了, 就该收回去:
+    # 否则"用户关了代理"会被测速流程复活成"代理开着"。
+    if not ctx["core_was_running"] and not ctx["mounted"]:
+        stop_core()
+        _log("核心原本未运行, 测速结束后已关闭")
+    _log(f"已保存: {BEST_FILE} / {RESULT_FILE} / {SITE_TAGS_FILE}")
+    names = ctx["names"]
+    return {"ok": True, "summary": {"best": best["name"], "total": len(names),
+                                    "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both,
+                                    "mounted": ctx["mounted"], "route": route_name,
+                                    "exit_ok": exit_ok, "exit_verdict": exit_verdict,
+                                    "select_mode": ctx["mode"], "result_id": rid,
+                                    "speed_pending": speed_pending,
+                                    "speed": speed_info},
+            "error": None}
 
 
 def main() -> int:
