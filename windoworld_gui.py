@@ -27,6 +27,7 @@ LAUNCHER_FLAGS = ("--install", "--shortcut", "--start-menu", "--autostart", "--s
 
 
 def main(argv=None):
+    """GUI 总入口: 系统集成 flags 转发 app_launcher; 其余进咖啡豆前端 (--classic 走旧界面)。"""
     argv = sys.argv[1:] if argv is None else argv
     # 打包后没有 python 解释器, 系统集成命令复用同一入口
     if any(a in LAUNCHER_FLAGS for a in argv):
@@ -149,4 +150,3 @@ def _fatal(stage: str, exc: BaseException) -> None:
 
 if __name__ == "__main__":
     sys.exit(main())
-

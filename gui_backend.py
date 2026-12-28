@@ -75,6 +75,7 @@ _BROWSER_EXES = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.
 
 
 def _looks_like_browser(exe: str) -> bool:
+    """按文件名匹配 _BROWSER_EXES (决定浏览器走 --proxy-server 还是环境变量)。"""
     return Path(exe).name.lower() in _BROWSER_EXES
 
 
@@ -415,6 +416,8 @@ class Backend:
         self._probe_inflight = token
 
         def ping():
+            # 后台真探测 Google (三态): 过期结果 (token != _probe_seq, 期间切过线)
+            # 直接丢弃, 只有最新一次探测的结论才落 _probe_verdict。
             try:
                 verdict = probe_google_via_proxy(MIXED_PORT, attempts=2, timeout=6.0)
             except Exception:
@@ -837,6 +840,7 @@ class Backend:
 
     # ------------------------------------------------------------ 命令: 浏览器 / 设置 / 自定义线路
     def cmd_launch_browser(self, url: str | None = None) -> None:
+        """拉起系统默认检测到的浏览器 (走 _guarded_launch 防连点骨架)。"""
         apps = smart_tools.load_apps()
         app = next((a for a in apps if a.get("browser")), None)
         if not app:
@@ -876,6 +880,7 @@ class Backend:
             self._emit("status")
 
         def work_guarded():
+            # work() 里的异常 (核心没跑/启动失败) 转成 toast 弹给用户, 不进裸日志。
             try:
                 work()
             except Exception as e:

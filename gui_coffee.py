@@ -159,9 +159,11 @@ class PowerButton(QPushButton):
         self._anim.setLoopCount(-1)
 
     def getPulseValue(self) -> float:
+        """Qt 动画属性 getter: 当前呼吸光环相位 (0..1)。"""
         return self.pulse
 
     def setPulseValue(self, val: float):
+        """Qt 动画属性 setter: 每帧由 QPropertyAnimation 驱动, 触发 paintEvent 重绘。"""
         self.pulse = val
         self.update()
 
@@ -185,6 +187,7 @@ class PowerButton(QPushButton):
         self.update()
 
     def set_theme(self, theme: dict):
+        """主题切换时换配色字典并重绘 (光环/主圆/图标颜色都从 theme 取)。"""
         self.theme = theme
         self.update()
 
@@ -394,6 +397,7 @@ class NodesDialog(BasePopupDialog):
 
     @staticmethod
     def _mode_qss(t: dict) -> str:
+        """选线模式按钮 (延迟/手动/均衡) 的 QSS: 未选中灰底, 选中主色底。"""
         return (f"QPushButton {{ background: {t['bg_soft']}; color: {t['text_sub']};"
                 f" border: none; border-radius: 10px; font-size: 12px; font-weight: 600; }}"
                 f"QPushButton:checked {{ background: {t['primary']}; color: #FFFBF7; }}")
@@ -614,6 +618,7 @@ class AppsDialog(BasePopupDialog):
     ROW_H = 42
 
     def __init__(self, window, backend: Backend, theme: dict, parent=None):
+        """window 只用来打开后居中/托举, backend 转发命令, theme 快照一份供局部配色。"""
         super().__init__("软件盒子", theme, parent, size=(380, 460))
         self.window = window
         self.backend = backend
@@ -747,7 +752,7 @@ class CoffeeWindow(QWidget):
 
         self.setWindowFlags(Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(348, 348)          # 留出阴影边距, 内部卡片 316x316
+        self.setFixedSize(348, 392)          # 留出阴影边距, 内部卡片 316x360 (纵向拉伸版)
         # 任务栏/Alt-Tab 小图标 (无边框窗口不会自动继承 app icon 之外的画面, 仍需显式设置)
         if icon_path():
             self.setWindowIcon(QIcon(icon_path()))
@@ -783,7 +788,7 @@ class CoffeeWindow(QWidget):
 
         self.card = QFrame()
         self.card.setObjectName("MainCard")
-        self.card.setFixedSize(316, 316)
+        self.card.setFixedSize(316, 360)
         shadow = QGraphicsDropShadowEffect(self.card)
         shadow.setBlurRadius(28)
         shadow.setOffset(0, 10)
