@@ -149,14 +149,45 @@ def _write_json(path: Path, obj) -> None:
 
     非原子写会留下半截文件 —— state.json 一旦损坏, 里面的 secret 就丢了,
     mihomo 的 API 鉴权随之失效 (401), 核心从此再也连不上。
+
+    两个 Windows 上的坑 (实测踩过):
+      * 临时文件名必须是**每个写者独有**的 (带 pid/线程号): 否则两个线程同时
+        写同一路径会共用同一个 .tmp 文件, 内容互相踩 → 写出来的 JSON 是坏的;
+      * 读者刚打开 state.json 时, 写者的 os.replace 会抛
+        PermissionError(WinError 5, 拒绝访问) —— Windows 上文件只要被打开
+        (不带 FILE_SHARE_DELETE) 就不能被替换。读者(界面刷新/快照)几毫秒就关,
+        所以这里短暂重试; 最后仍失败才抛。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(str(tmp), str(path))
+    last: Exception | None = None
+    for i in range(12):
+        try:
+            os.replace(str(tmp), str(path))
+            return
+        except PermissionError as e:
+            last = e
+            time.sleep(0.01 * (i + 1))       # 让读者先把文件关掉
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last if last is not None else OSError("os.replace 失败")
 
 
 def load_state() -> dict:
+    """读运行时状态 (合并语义由 save_state 负责)。
+
+    这里持 `_STATE_LOCK` (RLock, save_state 内部也会调本函数, 可重入):
+    与写者的读-改-写互斥, 避免 Windows 上"写者 os.replace / 读者正读"撞车
+    (见 _write_json 的说明)。
+    """
+    with _STATE_LOCK:
+        return _load_state_locked()
+
+
+def _load_state_locked() -> dict:
     RUNTIME.mkdir(parents=True, exist_ok=True)
     if STATE_FILE.exists():
         try:

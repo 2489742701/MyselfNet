@@ -33,6 +33,7 @@ from proxy_common import (
     load_state, mark_mounted, mount_best, probe_google_via_proxy, save_state,
     set_group, set_route_state, set_system_proxy, stop_core, write_config,
 )
+import gui_presenter
 
 # ---------------------------------------------------------------- 契约: 枚举与文案
 EVENTS = ("log", "status", "testprog", "speed_done", "msg", "nodes")
@@ -70,6 +71,12 @@ class Backend:
     """无头后端 (一个实例 = 一份控制状态机)。"""
 
     def __init__(self, auto_startup: bool = False):
+        """建一个无头后端。
+
+        auto_startup=True 时立刻跑启动自动化 (抓取 → 测速 → 启动核心 → 定时任务)；
+        GUI 一般用 False, 等窗口显示后再单独调 startup() (避免界面还没出来就卡在自动任务上)。
+        构造时会起一个 daemon 轮询线程 (每 3 秒查一次核心是否在线 / 实际线路)。
+        """
         # ---- 事件订阅表
         self._subs: dict[str, list] = {e: [] for e in EVENTS}
         self._sub_lock = threading.Lock()
@@ -96,6 +103,12 @@ class Backend:
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
         threading.Thread(target=self._poll_core, daemon=True, name="backend-poll").start()
+        # 后台下载测速完成 → proxy_test 的 speed-phase 线程回调这里 (全局单例回调;
+        # 多个 Backend 实例时后建的生效 —— 桌面上只会有一个后端实例)
+        try:
+            pt.set_speed_sink(self._speed_phase_done)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 事件
     def on(self, event: str, cb) -> None:
@@ -107,6 +120,7 @@ class Backend:
             self._subs[event].append(cb)
 
     def off(self, event: str, cb) -> None:
+        """取消订阅 (重复取消 / 未订阅过都静默忽略, 不抛异常)。"""
         with self._sub_lock:
             try:
                 self._subs[event].remove(cb)
@@ -114,6 +128,12 @@ class Backend:
                 pass
 
     def _emit(self, event: str, *args) -> None:
+        """发事件给所有订阅者。
+
+        注意: 在**调用方线程**里同步执行回调 (常常是后台 worker 线程) —— 所以回调里
+        碰 Qt 控件是不安全的, 前端用 Signal 中转 (Qt 自动排队到界面线程)。
+        单个回调抛异常被吞掉: 一个显示层出错不能拖垮整个后端线程。
+        """
         with self._sub_lock:
             cbs = list(self._subs.get(event, ()))
         for cb in cbs:
@@ -123,10 +143,17 @@ class Backend:
                 pass
 
     def _log(self, msg: str) -> None:
+        """发一条运行日志 (就是界面「运行日志」里的一行)。"""
         self._emit("log", str(msg))
 
     # ------------------------------------------------------------ 忙碌计数
     def _busy(self, delta: int, label: str = "") -> None:
+        """忙碌计数 (+1 开始 / -1 结束)。
+
+        为什么用计数而不是一个 bool: 测速线程与其它操作可能同时在跑, 后结束的那个若把
+        bool 置 False, 界面就"以为空闲"了。label 只在开始 (+1) 时设置, 计数归零自动清空
+        (界面显示「启动中…/测速中…」等文案用它)。
+        """
         self.busy_ops = max(0, self.busy_ops + delta)
         if delta > 0 and label:
             self.busy_label = label
@@ -134,11 +161,32 @@ class Backend:
             self.busy_label = ""
         self._emit("status")
 
-    # ------------------------------------------------------------ 状态读取 / 契约快照
-    def is_global_on(self) -> bool:
-        sp = get_system_proxy() or {}
-        return bool(sp.get("enabled") and str(sp.get("server", "")).startswith("127.0.0.1"))
+    # ------------------------------------------------------------ 后台任务封装
+    def _run_async(self, label: str, fn, name: str,
+                  done=None, on_error: str = "!! {what}") -> None:
+        """把 fn 丢到 daemon 线程跑, 统一处理忙碌计数 / 异常日志 / 收尾回调。
 
+        label    忙碌计数 +1 时前端显示的文案 ("启动中…"); 传 "" 则不加计数。
+        fn       实际干活的可调用 (无参数)。异常统一记成错误日志, 不再裸 except。
+        done     fn 之后的收尾回调 (无论成败): 里面通常做 kick_poll()/refresh 等。
+        on_error 异常日志模板, {what} 会被替换成 "类型: 消息"。
+        """
+        def work():
+            try:
+                fn()
+            except Exception as e:
+                self._log(on_error.format(what=f"{type(e).__name__}: {e}"))
+            finally:
+                if label:
+                    self._busy(-1)
+                if done is not None:
+                    try:
+                        done()
+                    except Exception as e:
+                        self._log(f"!! 收尾失败: {type(e).__name__}: {e}")
+        threading.Thread(target=work, daemon=True, name=name).start()
+
+    # ------------------------------------------------------------ 状态读取 / 契约快照
     @staticmethod
     def _load_results() -> list[dict]:
         """读 latest 测速结果 (带 mtime 缓存, 上万条 JSON 不会每次都解析)。"""
@@ -192,6 +240,10 @@ class Backend:
         route = self.live_route or str(st.get("route") or "") or str(st.get("best") or "")
         delay, mbps, tags = self._route_metrics(st, route)
         verdict = self._probe_verdict
+        # 系统代理只读一次 (原来 is_global_on() + 取 server 各读一遍注册表)
+        sp = get_system_proxy() or {}
+        server = str(sp.get("server") or "")
+        sp_on = bool(sp.get("enabled") and server.startswith("127.0.0.1"))
         return {
             "version": CONTRACT_VERSION,
             "core": {
@@ -211,8 +263,7 @@ class Backend:
                 "hint": GOOGLE_HINT.get(verdict, ""),
                 "level": GOOGLE_LEVEL.get(verdict, "muted"),
             },
-            "system_proxy": {"on": self.is_global_on(),
-                             "server": str((get_system_proxy() or {}).get("server") or "")},
+            "system_proxy": {"on": sp_on, "server": server},
             "autostart": _autostart_on(),
             "mode": {"id": mode, "label": pt.MODE_LABELS.get(mode, mode),
                      "options": MODE_OPTIONS},
@@ -247,13 +298,17 @@ class Backend:
             local = []
         st = load_state()
         cur = self.live_route or str(st.get("route") or "") or str(st.get("best") or "")
-        import gui_presenter
         rows = gui_presenter.route_rows(self._load_results(), local, cur,
                                         (query or "").strip().lower(), pt.get_select_mode())
         return rows[:limit] if limit else rows
 
     # ------------------------------------------------------------ 轮询: 核心存活 / 实际线路
     def _poll_core(self):
+        """后台轮询: 每 3 秒查一次核心是否在线 + 实际生效线路 (界面线程不做 HTTP)。
+
+        `_poll_tick.wait(3)` 可被 kick_poll() 提前唤醒 —— 刚启动/停止/换线后不必干等 3 秒;
+        退出条件用 `_closing.is_set()` (threading.Event 对象本身恒为真, 不能直接 if)。
+        """
         while not self._closing.is_set():
             try:
                 running = core_running()
@@ -345,19 +400,15 @@ class Backend:
             self._log("正在处理上一个操作, 请稍候…")
             return
         self._busy(+1, "启动中…")
-
-        def work():
-            try:
-                self._do_start()
-            except Exception as e:
-                self._log(f"!! 启动失败: {type(e).__name__}: {e}")
-            finally:
-                self._busy(-1)
-                self.kick_poll()
-
-        threading.Thread(target=work, daemon=True, name="backend-start").start()
+        self._run_async("启动中…", self._do_start, "backend-start",
+                        done=self.kick_poll, on_error="!! 启动失败: {what}")
 
     def _do_start(self) -> None:
+        """启动/重载核心并按「启动选线规则」挂好线路 (cmd_start 与 cmd_global 的开场共用)。
+
+        顺序: resolve_start_route 选线 → 写配置并 apply_config (重载) → 切 BEST/PROXY 组 →
+        标记本轮已挂载 → 三态出网复核 (ok/fail/timeout: 只有 fail 才换线, timeout 不换)。
+        """
         proxies = load_proxies()
         if not proxies:
             self._emit("msg", "没有可用节点，先运行 python fetch_nodes.py 抓取节点")
@@ -416,23 +467,21 @@ class Backend:
         self._busy(+1, "停止中…")
 
         def work():
-            try:
-                set_system_proxy(False)
-                if stop_core():
-                    self._log("✓ 已关闭代理 (系统代理已恢复)")
-                else:
-                    self._log("!! 系统代理已恢复, 但核心进程未能结束 (可能缺少权限), "
-                              "可在任务管理器里手动结束 mihomo.exe")
-            except Exception as e:
-                self._log(f"!! 关闭代理失败: {type(e).__name__}: {e}")
-            finally:
-                self.core_running = False
-                self.live_route = ""
-                self._busy(-1)
-                self.refresh_google()
-                self.kick_poll()
+            set_system_proxy(False)
+            if stop_core():
+                self._log("✓ 已关闭代理 (系统代理已恢复)")
+            else:
+                self._log("!! 系统代理已恢复, 但核心进程未能结束 (可能缺少权限), "
+                          "可在任务管理器里手动结束 mihomo.exe")
 
-        threading.Thread(target=work, daemon=True, name="backend-stop").start()
+        def done():
+            self.core_running = False
+            self.live_route = ""
+            self.refresh_google()
+            self.kick_poll()
+
+        self._run_async("停止中…", work, "backend-stop", done=done,
+                        on_error="!! 关闭代理失败: {what}")
 
     def cmd_toggle_power(self) -> None:
         """主电源按钮: 没在跑 → 启动; 在跑 → 停止。"""
@@ -452,22 +501,17 @@ class Backend:
         self._busy(+1, "设置全局代理…")
 
         def work():
-            try:
-                if on and not core_running():
-                    self._do_start()
-                    if not core_running():
-                        self._log("!! 核心启动失败, 未开启全局代理")
-                        return
-                set_system_proxy(bool(on))
-                self._log("✓ 全局代理已开启 (原设置已备份)" if on
-                          else "✓ 全局代理已关闭 (原设置已恢复)")
-            except Exception as e:
-                self._log(f"!! 切换全局代理失败: {type(e).__name__}: {e}")
-            finally:
-                self._busy(-1)
-                self.kick_poll()
+            if on and not core_running():
+                self._do_start()
+                if not core_running():
+                    self._log("!! 核心启动失败, 未开启全局代理")
+                    return
+            set_system_proxy(bool(on))
+            self._log("✓ 全局代理已开启 (原设置已备份)" if on
+                      else "✓ 全局代理已关闭 (原设置已恢复)")
 
-        threading.Thread(target=work, daemon=True, name="backend-global").start()
+        self._run_async("设置全局代理…", work, "backend-global",
+                        done=self.kick_poll, on_error="!! 切换全局代理失败: {what}")
 
     # ------------------------------------------------------------ 命令: 抓取 / 测速 / 取消 / 排队
     def cmd_fetch_and_test(self) -> None:
@@ -490,43 +534,43 @@ class Backend:
         self._busy(+1, "拉取节点中…")
 
         def work():
-            try:
-                self._log("开始抓取节点…")
-                from fetch_nodes import run_fetch
-                from auto_tasks import mark_fetched_today
-                stats = run_fetch(days=5, max_articles=2, outdir=str(pc.ROOT / "output"))
-                n = stats.get("_total_uris", 0)
-                if n:
-                    mark_fetched_today()
-                self._log(f"抓取完成: {n} 个 URI / {stats.get('_clash_nodes', 0)} 个 Clash 节点")
-            except Exception as e:
-                self._log(f"!! 抓取异常: {type(e).__name__}: {e}")
-            finally:
-                self.fetch_running = False
-                self._busy(-1)
-                self._emit("nodes")
+            self._log("开始抓取节点…")
+            from fetch_nodes import run_fetch
+            from auto_tasks import mark_fetched_today
+            stats = run_fetch(days=5, max_articles=2, outdir=str(pc.ROOT / "output"))
+            n = stats.get("_total_uris", 0)
+            if n:
+                mark_fetched_today()
+            self._log(f"抓取完成: {n} 个 URI / {stats.get('_clash_nodes', 0)} 个 Clash 节点")
+
+        def done():
+            self.fetch_running = False
+            self._emit("nodes")
             # 抓完接着测速 (抓取失败也测一次: 可能本地已有节点)
             self.cmd_test(remount=True, force=True)
 
-        threading.Thread(target=work, daemon=True, name="backend-fetch").start()
+        self._run_async("拉取节点中…", work, "backend-fetch", done=done,
+                        on_error="!! 抓取异常: {what}")
+
+    def _cancel_or_queue(self) -> None:
+        """测速进行中用户又点测速按钮: 启动自动测速 → 排队重测 (不取消, 保护自动测速);
+        用户自己发起的测速 → 取消。两个测速按钮共用这一条规则。"""
+        if self.test_auto:
+            self._queue_retest()
+        else:
+            self.cmd_cancel_test()
 
     def cmd_test_click(self) -> None:
-        """测速按钮的「切换」语义: 没在测 → 测速; 在测 → 自动测速排队 / 用户测速取消。"""
+        """测速按钮的「切换」语义: 没在测 → 测速; 在测 → 排队(自动)/取消(用户)。"""
         if self.test_running:
-            if self.test_auto:
-                self._queue_retest()
-            else:
-                self.cmd_cancel_test()
+            self._cancel_or_queue()
         else:
             self.cmd_test(remount=True)
 
     def cmd_retest_click(self) -> None:
         """「⟳ 重新测速」: 重新测速并用最新结果强制顶替当前线路 (force)。"""
         if self.test_running:
-            if self.test_auto:
-                self._queue_retest()
-            else:
-                self.cmd_cancel_test()
+            self._cancel_or_queue()
             return
         self.cmd_test(remount=True, force=True)
 
@@ -538,6 +582,10 @@ class Backend:
             self._emit("status")
 
     def _queue_retest(self) -> None:
+        """自动测速进行中用户又点了测速: **不取消**自动测速, 记下"结束后立刻再测一轮"。
+
+        记在 test_pending_args, 本轮 finally 里看它 → 立刻接力发起新一轮 (force+remount)。
+        """
         self.test_pending_args = {"remount": True, "force": True}
         self._log("自动测速进行中 —— 不取消它; 本轮结束后会立即重新测速并切到最新最优…")
         self._emit("status")
@@ -666,32 +714,31 @@ class Backend:
         self._emit("status")
 
         def work():
-            try:
-                info = pt.apply_select_mode(mode, log_fn=self._log)
-                if info.get("error"):
-                    self._emit("msg", str(info["error"]))
-                    return
-                if info.get("best"):
-                    self.live_route = info.get("route") or info.get("best") or self.live_route
-                # 「下载最快」需要速度数据: 还没有就后台补测 (不阻塞, 不影响当前线路)
-                if mode == "download" and info.get("best") and not pt.speed_running():
-                    rows = self._load_results()
-                    if rows and not any(r.get("mbps") for r in rows):
-                        try:
-                            data = json.loads(pc.RESULT_FILE.read_text(encoding="utf-8"))
-                            rid = str(data.get("result_id") or data.get("updated_at") or "")
-                            if pt.spawn_speed_phase(rid, top=10, log_fn=self._log):
-                                self._log("尚无下载速度数据 → 已在后台补测 (不影响当前线路)")
-                        except Exception:
-                            pass
-            except Exception as e:
-                self._log(f"!! 切换选线模式失败: {type(e).__name__}: {e}")
-            finally:
-                self.refresh_google()
-                self._emit("status")
-                self._emit("nodes")
+            info = pt.apply_select_mode(mode, log_fn=self._log)
+            if info.get("error"):
+                self._emit("msg", str(info["error"]))
+                return
+            if info.get("best"):
+                self.live_route = info.get("route") or info.get("best") or self.live_route
+            # 「下载最快」需要速度数据: 还没有就后台补测 (不阻塞, 不影响当前线路)
+            if mode == "download" and info.get("best") and not pt.speed_running():
+                rows = self._load_results()
+                if rows and not any(r.get("mbps") for r in rows):
+                    try:
+                        data = json.loads(pc.RESULT_FILE.read_text(encoding="utf-8"))
+                        rid = str(data.get("result_id") or data.get("updated_at") or "")
+                        if pt.spawn_speed_phase(rid, top=10, log_fn=self._log):
+                            self._log("尚无下载速度数据 → 已在后台补测 (不影响当前线路)")
+                    except Exception:
+                        pass
 
-        threading.Thread(target=work, daemon=True, name="backend-mode").start()
+        def done():
+            self.refresh_google()
+            self._emit("status")
+            self._emit("nodes")
+
+        self._run_async("", work, "backend-mode", done=done,
+                        on_error="!! 切换选线模式失败: {what}")
 
     def cmd_select_node(self, name: str) -> None:
         """手动选线路: 切 BEST/PROXY → state.route(manual) + 该线路的 route_* 实测字段。"""
@@ -704,26 +751,33 @@ class Backend:
             if ok:
                 ok = set_group("PROXY", "BEST")
             if ok:
-                save_state({"route": name, "manual": True,
-                            "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+                # 一次 save_state 写全: route + manual + 该线路的 route_* 实测字段
+                # (分两次写会出现"route 已改、route_* 还是旧的"的中间态, 界面的
+                #  统计/延迟会闪一下别的线路的数字)
+                patch = {"route": name, "manual": True,
+                         "route_at": time.strftime("%Y-%m-%d %H:%M:%S")}
                 raw = next((x for x in self._load_results() if x.get("name") == name), None)
                 if raw:
                     ds = [x for x in (raw.get("delay_G"), raw.get("delay_H"))
                           if isinstance(x, int) and not isinstance(x, bool)]
-                    save_state({"route_tags": raw.get("tags") or [],
-                                "route_delay": min(ds) if ds else None,
-                                "route_delay_G": raw.get("delay_G"),
-                                "route_delay_H": raw.get("delay_H"),
-                                "route_mbps": raw.get("mbps") or 0})
+                    patch.update({"route_tags": raw.get("tags") or [],
+                                  "route_delay": min(ds) if ds else None,
+                                  "route_delay_G": raw.get("delay_G"),
+                                  "route_delay_H": raw.get("delay_H"),
+                                  "route_mbps": raw.get("mbps") or 0})
+                save_state(patch)
                 self.live_route = name
                 self._log(f"✓ 切换线路: {name}")
             else:
                 self._log(f"✗ 切换线路失败: {name} (核心未运行或 API 拒绝)")
+
+        def done():
             self.refresh_google()
             self._emit("status")
             self._emit("nodes")
 
-        threading.Thread(target=work, daemon=True, name="backend-use-node").start()
+        self._run_async("", work, "backend-use-node", done=done,
+                        on_error="!! 切换线路失败: {what}")
 
     # ------------------------------------------------------------ 命令: 浏览器 / 设置 / 自定义线路
     def cmd_launch_browser(self, url: str | None = None) -> None:
@@ -744,56 +798,53 @@ class Backend:
         self._emit("status")
 
         def work():
+            # 不能用轮询缓存判断核心状态 (刚启动后的几秒内缓存还是 False)
+            if not (self.core_running or core_running()):
+                self._emit("msg", "请先点「开始加速」，再启动浏览器")
+                return
+            smart_tools.launch_app(app, MIXED_PORT, target)
+            mode = "独立配置" if app.get("isolated") else "系统原配置"
+            self._log(f"✓ 启动 {app['name']} ({mode}, 走代理)")
+
+        def done():
+            self._launching = False
+            self._emit("status")
+
+        # 启动失败要弹 toast (msg 事件) 而不是只进日志 → 单独写收尾,
+        # 不用 _run_async 的 on_error 日志模板
+        def work_guarded():
             try:
-                # 不能用轮询缓存判断核心状态 (刚启动后的几秒内缓存还是 False)
-                if not (self.core_running or core_running()):
-                    self._emit("msg", "请先点「开始加速」，再启动浏览器")
-                    return
-                smart_tools.launch_app(app, MIXED_PORT, target)
-                mode = "独立配置" if app.get("isolated") else "系统原配置"
-                self._log(f"✓ 启动 {app['name']} ({mode}, 走代理)")
+                work()
             except Exception as e:
                 self._emit("msg", str(e))
-            finally:
-                self._launching = False
-                self._emit("status")
 
-        threading.Thread(target=work, daemon=True, name="backend-launch-browser").start()
+        self._run_async("", work_guarded, "backend-launch-browser", done=done)
 
     def cmd_autostart(self, on: bool) -> None:
         """开/关开机自启 (app_launcher.apply_actions(autostart=...))。"""
 
         def work():
-            try:
-                info = app_launcher.apply_actions(autostart=bool(on))
-                if info.get("installed"):
-                    self._log(f"✓ 已安装到: {info['installed']}")
-                cmd = app_launcher.autostart_command()
-                self._log(f"✓ 开机自启已{'开启' if on else '关闭'}: {cmd}")
-            except Exception as e:
-                self._log(f"!! 设置开机自启失败: {type(e).__name__}: {e}")
-            finally:
-                self._emit("status")
+            info = app_launcher.apply_actions(autostart=bool(on))
+            if info.get("installed"):
+                self._log(f"✓ 已安装到: {info['installed']}")
+            cmd = app_launcher.autostart_command()
+            self._log(f"✓ 开机自启已{'开启' if on else '关闭'}: {cmd}")
 
-        threading.Thread(target=work, daemon=True, name="backend-autostart").start()
+        self._run_async("", work, "backend-autostart", done=lambda: self._emit("status"),
+                        on_error="!! 设置开机自启失败: {what}")
 
     def cmd_make_shortcut(self) -> None:
         """创建桌面 + 开始菜单快捷方式。"""
 
         def work():
-            try:
-                info = app_launcher.apply_actions(shortcut=True, start_menu=True)
-                if info.get("installed"):
-                    self._log(f"✓ 已安装到: {info['installed']}")
-                self._log(f"✓ 桌面快捷方式已创建: {info.get('desktop', '')}")
-                self._emit("msg", f"快捷方式已创建：\n{info.get('desktop', '')}")
-            except Exception as e:
-                self._log(f"!! 创建快捷方式失败: {type(e).__name__}: {e}")
-                self._emit("msg", f"创建快捷方式失败：{e}")
-            finally:
-                self._emit("status")
+            info = app_launcher.apply_actions(shortcut=True, start_menu=True)
+            if info.get("installed"):
+                self._log(f"✓ 已安装到: {info['installed']}")
+            self._log(f"✓ 桌面快捷方式已创建: {info.get('desktop', '')}")
+            self._emit("msg", f"快捷方式已创建：\n{info.get('desktop', '')}")
 
-        threading.Thread(target=work, daemon=True, name="backend-shortcut").start()
+        self._run_async("", work, "backend-shortcut", done=lambda: self._emit("status"),
+                        on_error="!! 创建快捷方式失败: {what}")
 
     def cmd_add_custom_routes(self, text: str) -> tuple[int, int]:
         """粘贴自建线路 URI / 订阅链接 → 加入自定义线路。返回 (新增数, 失败行数)。"""
@@ -813,76 +864,99 @@ class Backend:
         前端在窗口显示后调用一次 (后台线程执行, 不阻塞 UI)。
         """
         self._busy(+1, "启动中…")
+        self._run_async("启动中…", self._do_startup, "backend-startup",
+                        done=self.kick_poll, on_error="自动任务启动失败: {what}")
 
-        def work():
-            try:
-                from auto_tasks import AutoScheduler, ensure_fresh
-                try:
-                    from proxy_common import detect_foreign_core
-                    if detect_foreign_core():
-                        self._log("⚠ 检测到另一个 windoworld 副本 (CLI/其它安装目录) 的核心占着 "
-                                  "9090 端口: 两个版本共用 7890/9090, 同时使用会互抢线路; "
-                                  "建议只保留一个在运行")
-                except Exception:
-                    pass
-                fetched = ensure_fresh()
-                if fetched:
-                    self._log("✓ 启动时已自动抓取最新节点")
-                    self._emit("nodes")
-                has_nodes = any(r.get("ok") for r in self._load_results())
-                if not has_nodes or self._results_stale():
-                    self._log("没有测速结果, 开始自动测速…" if not has_nodes
-                              else "测速结果已过期, 开始自动测速…")
-                    self.test_wait_done = threading.Event()
-                    self.cmd_test(remount=True, auto=True)
-                    ev = self.test_wait_done
-                    if ev.wait(timeout=900):
-                        self._log("启动测速完成")
+    def _do_startup(self) -> None:
+        """startup() 的实际内容 (已在后台线程里): 抓取 → 自动测速 → 启动核心 → 定时任务。"""
+        from auto_tasks import AutoScheduler, ensure_fresh
+        try:
+            from proxy_common import detect_foreign_core
+            if detect_foreign_core():
+                self._log("⚠ 检测到另一个 windoworld 副本 (CLI/其它安装目录) 的核心占着 "
+                          "9090 端口: 两个版本共用 7890/9090, 同时使用会互抢线路; "
+                          "建议只保留一个在运行")
+        except Exception:
+            pass
+        fetched = ensure_fresh()
+        if fetched:
+            self._log("✓ 启动时已自动抓取最新节点")
+            self._emit("nodes")
+        has_nodes = any(r.get("ok") for r in self._load_results())
+        if not has_nodes or self._results_stale():
+            self._log("没有测速结果, 开始自动测速…" if not has_nodes
+                      else "测速结果已过期, 开始自动测速…")
+            self.test_wait_done = threading.Event()
+            self.cmd_test(remount=True, auto=True)
+            ev = self.test_wait_done
+            if ev.wait(timeout=900):
+                self._log("启动测速完成")
+            else:
+                self._log("!! 测速超时, 按当前线路继续")
+            if self.test_wait_done is ev:
+                self.test_wait_done = None
+        if not core_running():
+            proxies = load_proxies()
+            if proxies:
+                names = [p["name"] for p in proxies]
+                best, pend_id = pt.resolve_start_route(names)
+                if not best:
+                    best = names[0]
+                with CORE_LOCK:
+                    write_config(proxies, best)
+                    if apply_config():
+                        ok_mnt, _ = mount_best(best)
+                        if ok_mnt:
+                            try:
+                                data, _b, rid = pt.read_latest_result()
+                                if pend_id and rid == pend_id:
+                                    mark_mounted(str(data.get("updated_at") or ""), best, rid)
+                            except Exception:
+                                pass
+                            self.live_route = best
+                        self._log(f"{'✓' if ok_mnt else '!!'} 已自动启动代理 "
+                                  f"127.0.0.1:{MIXED_PORT}  线路: {best}")
                     else:
-                        self._log("!! 测速超时, 按当前线路继续")
-                    if self.test_wait_done is ev:
-                        self.test_wait_done = None
-                if not core_running():
-                    proxies = load_proxies()
-                    if proxies:
-                        names = [p["name"] for p in proxies]
-                        best, pend_id = pt.resolve_start_route(names)
-                        if not best:
-                            best = names[0]
-                        with CORE_LOCK:
-                            write_config(proxies, best)
-                            if apply_config():
-                                ok_mnt, _ = mount_best(best)
-                                if ok_mnt:
-                                    try:
-                                        data, _b, rid = pt.read_latest_result()
-                                        if pend_id and rid == pend_id:
-                                            mark_mounted(str(data.get("updated_at") or ""), best, rid)
-                                    except Exception:
-                                        pass
-                                    self.live_route = best
-                                self._log(f"{'✓' if ok_mnt else '!!'} 已自动启动代理 "
-                                          f"127.0.0.1:{MIXED_PORT}  线路: {best}")
-                            else:
-                                self._log("!! 自动启动核心失败")
-                else:
-                    try:
-                        ok_mnt, mnt_name = pt.ensure_latest_mounted(log_fn=self._log)
-                        if ok_mnt and mnt_name:
-                            self.live_route = mnt_name
-                            self._log(f"✓ 当前线路已对齐最新最优: {mnt_name[:44]}")
-                    except Exception as e:
-                        self._log(f"!! 对齐最新最优线路失败: {type(e).__name__}: {e}")
-                self.scheduler = AutoScheduler(log_fn=self._log)
-                self.scheduler.start()
-                self._log("自动任务已启动: 每天 08:00 抓取, 每 6 小时测速")
+                        self._log("!! 自动启动核心失败")
+        else:
+            try:
+                ok_mnt, mnt_name = pt.ensure_latest_mounted(log_fn=self._log)
+                if ok_mnt and mnt_name:
+                    self.live_route = mnt_name
+                    self._log(f"✓ 当前线路已对齐最新最优: {mnt_name[:44]}")
             except Exception as e:
-                self._log(f"自动任务启动失败: {type(e).__name__}: {e}")
-            finally:
-                self._busy(-1)
-                self.kick_poll()
+                self._log(f"!! 对齐最新最优线路失败: {type(e).__name__}: {e}")
+        self.scheduler = AutoScheduler(log_fn=self._log)
+        self.scheduler.start()
+        self._log("自动任务已启动: 每天 08:00 抓取, 每 6 小时测速")
 
-        threading.Thread(target=work, daemon=True, name="backend-startup").start()
+    # ------------------------------------------------------------ 后台下载测速完成 (proxy_test 回调)
+    def _speed_phase_done(self, rid: str, summary: dict) -> None:
+        """proxy_test 的后台下载测速线程结束时回调 (在后台线程里, 别在这里碰 Qt)。
+
+        * 只做展示/日志: 写 speed_last, 发 speed_done 事件 + status;
+        * 用户选的就是「下载最快」模式时, 速度数据到手后按新模式**重选并挂载**;
+          其它模式(延迟最低/访问最快)下, 后台测速**绝不改线路**。
+        """
+        self.speed_last = dict(summary or {})
+        if summary.get("ok"):
+            self._log(f"✓ 后台下载测速完成: 测了 {summary.get('measured', 0)} 个节点, 最快 "
+                      f"{str(summary.get('fastest', ''))[:36]} {summary.get('fastest_mbps', 0)} Mbps")
+        elif summary.get("error"):
+            self._log(f"后台下载测速: {summary.get('error')}")
+        try:
+            if pt.get_select_mode() == "download" and rid:
+                latest = str(load_state().get("result_id") or "")
+                if rid == latest:
+                    info = pt.apply_select_mode("download", log_fn=self._log)
+                    if info.get("best"):
+                        self.live_route = (info.get("route") or info.get("best")
+                                           or self.live_route)
+                        self._emit("nodes")
+        except Exception:
+            pass
+        self._emit("speed_done", rid, summary)
+        self._emit("status")
 
     def _results_stale(self) -> bool:
         """测速结果是否太旧 (超过自动任务配置的测速间隔 → 需要重新测速选最优)。"""
@@ -907,22 +981,23 @@ class Backend:
 
 # ---------------------------------------------------------------- 小工具 (只读)
 def _route_text(st: dict, route: str) -> str:
+    """顶部「当前线路」文案: 交给 gui_presenter (与旧界面同一口径); 出错时给个兜底。"""
     try:
-        import gui_presenter
         return gui_presenter.route_text(st, route)
     except Exception:
         return f"当前线路: {route or '—'}"
 
 
 def _stats_text(st: dict, route: str) -> str:
+    """「延迟/速度/测速时间」摘要文本 (gui_presenter.stats_text 的口径, 出错返回空串)。"""
     try:
-        import gui_presenter
         return gui_presenter.stats_text(st, route)
     except Exception:
         return ""
 
 
 def _autostart_on() -> bool:
+    """开机自启开关的真实状态 (读 app_launcher.status(); 读不到当作关)。"""
     try:
         return bool(app_launcher.status().get("autostart"))
     except Exception:

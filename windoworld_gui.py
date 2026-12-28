@@ -34,9 +34,8 @@ from PySide6.QtWidgets import (
 
 from proxy_common import (
     CORE_LOCK, MIXED_PORT, PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, RESULT_FILE, ROOT,
-    add_custom_routes, apply_config, check_github_via_proxy,
-    check_google_via_proxy, core_running, current_best, current_route, get_system_proxy,
-    load_proxies, load_state, mark_mounted, mount_best, probe_exit,
+    add_custom_routes, apply_config, core_running, current_route, get_system_proxy,
+    load_proxies, load_state, mark_mounted, mount_best,
     probe_google_via_proxy, save_state, set_group,
     set_route_state, set_system_proxy, stop_core, write_config,
 )
@@ -716,11 +715,11 @@ class App(QMainWindow):
                 # 否则下一轮测速就再也选不出新的最优了。
                 # 只写具体字段: 传整份 state 快照会把读到的旧值一起写回,
                 # 覆盖掉后台线程刚写的字段 (比如 auto_last_test / best)。
-                save_state({"route": name, "manual": True,
-                            "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
-                # 这条线路自己的实测数据写进 route_* (与 CLI 的 route use 同一口径):
-                # 否则 顶部统计在"手动线路"状态下读 route_delay/route_mbps 都是空 →
-                # 切了线路却看不到它的延迟/速度。
+                patch = {"route": name, "manual": True,
+                         "route_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                # 这条线路自己的实测数据写进 route_* (与 CLI 的 route use / gui_backend
+                # 同一口径): 否则 顶部统计在"手动线路"状态下读 route_delay/route_mbps
+                # 都是空 → 切了线路却看不到它的延迟/速度。
                 try:
                     from proxy_test import read_latest_result
                     _data, _b, _rid = read_latest_result()
@@ -731,11 +730,14 @@ class App(QMainWindow):
                 if raw:
                     ds = [x for x in (raw.get("delay_G"), raw.get("delay_H"))
                           if isinstance(x, int) and not isinstance(x, bool)]
-                    save_state({"route_tags": raw.get("tags") or [],
-                                "route_delay": min(ds) if ds else None,
-                                "route_delay_G": raw.get("delay_G"),
-                                "route_delay_H": raw.get("delay_H"),
-                                "route_mbps": raw.get("mbps") or 0})
+                    patch.update({"route_tags": raw.get("tags") or [],
+                                  "route_delay": min(ds) if ds else None,
+                                  "route_delay_G": raw.get("delay_G"),
+                                  "route_delay_H": raw.get("delay_H"),
+                                  "route_mbps": raw.get("mbps") or 0})
+                # 一次写入全量: 分两次写会出现 "route 改了但 route_* 还是旧的" 的
+                # 中间态 —— 界面此时读到的统计数字属于上一条线路 (张冠李戴)。
+                save_state(patch)
                 # 立刻反映到顶部/列表, 不等下一次轮询
                 self._live_route = name
                 self.sig.log.emit(f"✓ 切换线路: {name}")

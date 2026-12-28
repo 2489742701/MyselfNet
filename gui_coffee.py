@@ -46,6 +46,10 @@ MAX_NODE_ROWS = 200
 
 
 def _ping_color(theme: dict, delay_ms) -> str:
+    """节点延迟的配色: <200ms 绿(抹茶) / <400ms 橘(肉桂) / 更慢 红(焙茶); 没测出延迟 → 灰。
+
+    阈值与参考稿节点弹窗一致 (FAST_MS/OK_MS), 纯展示, 不影响选线。
+    """
     if delay_ms is None:
         return theme["text_sub"]
     if delay_ms < FAST_MS:
@@ -55,8 +59,39 @@ def _ping_color(theme: dict, delay_ms) -> str:
     return theme["accent_err"]
 
 
+# ---------------------------------------------------------------- 通用 QSS 模板 (消除内联 setStyleSheet 重复)
+def _soft_button_qss(t: dict, radius: int = 12, height_font: str = "12.5px") -> str:
+    """软底色主按钮 (设置弹窗里的整行按钮)。"""
+    return (f"QPushButton {{ background: {t['bg_soft']}; color: {t['text_main']};"
+            f" border-radius: {radius}px; padding: 0 12px; font-size: {height_font};"
+            f" font-weight: 600; text-align: left; }}"
+            f"QPushButton:hover {{ background: {t['bg_soft_hover']}; }}")
+
+
+def _status_pill_qss(t: dict, bg: str, color: str) -> str:
+    """主窗口右上角状态胶囊 (三分支共用同一布局, 只有底色/前景色不同)。"""
+    return (f"QLabel#StatusPill {{ background: {bg}; color: {color};"
+            f" border-radius: 12px; padding: 5px 11px; font-size: 11.5px;"
+            f" font-weight: 700; }}")
+
+
+def _global_btn_qss(t: dict, on: bool) -> str:
+    """主窗口「全局代理」按钮: 开=主色实心, 关=软底可 hover。"""
+    if on:
+        return (f"QPushButton {{ background: {t['primary']}; color: #FFFBF7; border: none;"
+                f" border-radius: 14px; font-size: 13px; font-weight: 600; }}")
+    return (f"QPushButton {{ background: {t['bg_soft']}; color: {t['text_main']}; border: none;"
+            f" border-radius: 14px; font-size: 13px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {t['bg_soft_hover']}; }}")
+
+
 # ---------------------------------------------------------------- 桥: 后台线程 → 界面线程
 class _Bridge(QObject):
+    """后台事件 → 界面线程 的 Qt 信号桥。
+
+    gui_backend.Backend 的回调是在 worker 线程里被调的, 直接碰控件不安全;
+    这里把它们转成 Qt 信号 (信号在后台线程 emit, 接收槽在界面线程 → Qt 自动排队)。
+    """
     log = Signal(str)
     status = Signal()
     testprog = Signal(float, str)
@@ -70,6 +105,7 @@ class PowerButton(QPushButton):
     """中间圆形加速按钮 + 运行时呼吸光环。文案随真实状态 (开始加速/停止加速/启动中…)。"""
 
     def __init__(self, parent=None):
+        """圆形电源按钮: 108x108, 自己画 (渐变圆 + 电源图标 + 呼吸光环, 参考稿的 PowerButton)。"""
         super().__init__(parent)
         self.setFixedSize(108, 108)
         self.setCursor(Qt.PointingHandCursor)
@@ -96,6 +132,11 @@ class PowerButton(QPushButton):
     pulseValue = property(getPulseValue, setPulseValue)
 
     def set_state(self, running: bool, label: str, busy: bool = False):
+        """按后端真实状态设置外观: running=核心在跑(绿色+呼吸光环), busy=忙碌(灰色禁用态)。
+
+        呼吸光环只在「真的在跑且不在忙」时动 (忙的时候该显示"启动中…"这类文案, 不是光环)。
+        label 由前端根据 snapshot 算好 (开始加速 / 停止加速 / 启动中… / 处理中…)。
+        """
         self.running = bool(running)
         self.busy = bool(busy)
         self.label = label
@@ -112,6 +153,7 @@ class PowerButton(QPushButton):
         self.update()
 
     def paintEvent(self, event):
+        """自绘: 呼吸光环(运行中) → 渐变主圆 (颜色按 running/busy/按下 区分) → 电源图标 + 文案。"""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         rect = self.rect()
@@ -159,6 +201,10 @@ class PowerButton(QPushButton):
 # ---------------------------------------------------------------- 弹窗基类 (参考稿 BasePopupDialog)
 class BasePopupDialog(QDialog):
     def __init__(self, title: str, theme: dict, parent=None, size=(284, 300)):
+        """弹窗基类 (参考稿 BasePopupDialog): 无边框圆角面板 + 标题栏(× 关闭) + 可滚动内容区。
+
+        非模态 (setModal(False) + show()): 方便主窗口与弹窗并存, 也让离屏测试不用 exec() 阻塞。
+        """
         super().__init__(parent)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -203,6 +249,7 @@ class BasePopupDialog(QDialog):
         self.apply_theme(theme)
 
     def apply_theme(self, t: dict):
+        """把主题色刷到弹窗面板/按钮 (颜色都来自 DEFAULT_THEME, 改主题只改那一处)。"""
         self.panel.setStyleSheet(f"""
             QFrame#PopupPanel {{
                 background: {t['bg_card']};
@@ -229,11 +276,14 @@ class NodesDialog(BasePopupDialog):
     """
 
     def __init__(self, backend: Backend, theme: dict, parent=None):
+        """线路选择弹窗: 选线模式 3 选 1 + 搜索 + ⟳ 重新测速 + ＋ 自定义线路 + 节点列表。
+
+        所有行来自 `backend.nodes()` (真结果), 当前线路带 ★; 点击行 → backend.cmd_select_node()。
+        """
         super().__init__("选择加速线路", theme, parent)
         self.backend = backend
         self.theme = dict(theme)
-        self.row_names: list[str] = []
-        self.row_buttons: dict[str, QPushButton] = {}
+        self.row_buttons: dict[str, QPushButton] = {}     # 节点名 → 行按钮 (与列表一一对应)
         self.mode_buttons: dict[str, QPushButton] = {}
         t = self.theme
 
@@ -292,6 +342,11 @@ class NodesDialog(BasePopupDialog):
         self.body_layout.addWidget(self.list_host)
         self.body_layout.addStretch(1)
 
+    @property
+    def row_names(self) -> list[str]:
+        """当前列表里的节点名 (按显示顺序) —— 直接从 row_buttons 推出来, 不另存一份。"""
+        return list(self.row_buttons)
+
     @staticmethod
     def _mode_qss(t: dict) -> str:
         return (f"QPushButton {{ background: {t['bg_soft']}; color: {t['text_sub']};"
@@ -299,9 +354,11 @@ class NodesDialog(BasePopupDialog):
                 f"QPushButton:checked {{ background: {t['primary']}; color: #FFFBF7; }}")
 
     def _on_search(self, _text: str):
+        """搜索框变化 → 重读后端线路列表 (后端做子串过滤, 不是前端自己筛假数据)。"""
         self.reload_rows()
 
     def _on_custom(self):
+        """「＋ 自定义线路」: 粘贴 URI/订阅 → 交给后端 add_custom_routes (成功后 nodes 事件会刷新列表)。"""
         text, ok = QInputDialog.getMultiLineText(
             self, "添加自定义线路",
             "粘贴 vmess:// / vless:// / trojan:// / ss:// 链接或订阅地址（每行一个）:")
@@ -309,17 +366,21 @@ class NodesDialog(BasePopupDialog):
             self.backend.cmd_add_custom_routes(text.strip())
 
     def update_mode_buttons(self):
+        """只同步 3 个模式按钮的选中态 (轻量, 每次 status 刷新都调; 不重建列表)。"""
         mode = self.backend.snapshot()["mode"]["id"]
         for m, b in self.mode_buttons.items():
             b.setChecked(m == mode)
 
     def reload_rows(self):
-        """按后端真实数据重建节点列表 (延迟最低/访问最快/下载最快 排序由后端决定)。"""
+        """按后端真实数据重建节点列表 (排序由后端的当前选线模式决定: 延迟最低/访问最快/下载最快)。
+
+        行按钮存进 self.row_buttons (节点名 → 按钮), row_names 属性由它推导 (不另存一份)。
+        最多显示 MAX_NODE_ROWS 行 (结果多时全建按钮会卡界面); 搜索交给后端过滤。
+        """
         for b in list(self.row_buttons.values()):
             b.setParent(None)
             b.deleteLater()
         self.row_buttons.clear()
-        self.row_names = []
         while self.list_layout.count():
             it = self.list_layout.takeAt(0)
             w = it.widget()
@@ -356,7 +417,6 @@ class NodesDialog(BasePopupDialog):
             btn.clicked.connect(lambda _=False, n=name: self._pick(n))
             self.list_layout.addWidget(btn)
             self.row_buttons[name] = btn
-            self.row_names.append(name)
         total = self.backend.snapshot()["node_count"]
         if rows:
             self.lbl_count.setText(f"共 {total} 个可用节点" + ("（已搜索）" if q else ""))
@@ -365,10 +425,12 @@ class NodesDialog(BasePopupDialog):
         self.update_mode_buttons()
 
     def _pick(self, name: str):
+        """点了某个节点行: 转发给后端手动选线, 并关掉弹窗 (参考稿行为)。"""
         self.backend.cmd_select_node(name)
         self.hide()
 
     def refresh_all(self):
+        """打开弹窗时调: 模式按钮 + 节点列表都按最新后端状态重建。"""
         self.update_mode_buttons()
         self.reload_rows()
 
@@ -378,6 +440,11 @@ class SettingsDialog(BasePopupDialog):
     """设置与运行日志: 开机自启(真) / 桌面快捷方式(真) / 打开 Edge(真) / 日志(真) / 退出。"""
 
     def __init__(self, window, backend: Backend, theme: dict, parent=None):
+        """设置与日志弹窗: 开机自启(真开关) / 桌面快捷方式 / 打开 Edge(走代理) / 退出 / 真实日志。
+
+        开关状态、日志文本都不是写死的: 由 CoffeeWindow 在每次 _render() 时用
+        snapshot()["autostart"] 与后端 log 事件流来刷新 (refresh)。
+        """
         super().__init__("设置与日志", theme, parent)
         self.window = window
         self.backend = backend
@@ -403,10 +470,7 @@ class SettingsDialog(BasePopupDialog):
         self.btn_shortcut.clicked.connect(self.backend.cmd_make_shortcut)
         self.btn_shortcut.setCursor(Qt.PointingHandCursor)
         self.btn_shortcut.setFixedHeight(38)
-        self.btn_shortcut.setStyleSheet(
-            f"QPushButton {{ background: {t['bg_soft']}; color: {t['text_main']};"
-            f" border-radius: 12px; padding: 0 12px; font-size: 12.5px; font-weight: 600;"
-            f" text-align: left; }} QPushButton:hover {{ background: {t['bg_soft_hover']}; }}")
+        self.btn_shortcut.setStyleSheet(_soft_button_qss(t))
         self.body_layout.addWidget(self.btn_shortcut)
 
         self.btn_edge = QPushButton("打开 Edge（走代理）")
@@ -440,6 +504,7 @@ class SettingsDialog(BasePopupDialog):
         self.body_layout.addStretch(1)
 
     def _toggle_autostart(self):
+        """点开关: 取后端说的当前状态取反, 交给 cmd_autostart (真正写计划任务/注册表)。"""
         cur = bool(self.backend.snapshot()["autostart"])
         self.backend.cmd_autostart(not cur)
 
@@ -451,8 +516,7 @@ class SettingsDialog(BasePopupDialog):
         self.btn_autostart.setStyleSheet(
             f"QPushButton {{ background: {t['primary'] if on else '#D6C8BA'};"
             f" color: {'#FFFBF7' if on else t['text_main']}; border-radius: 12px;"
-            f" font-size: 11.5px; font-weight: 700; }}")
-        # 日志只显示真的: 后端事件流 (没有写死的假日志)
+            f" font-size: 11.5px; font-weight: 700; }}")        # 日志只显示真的: 后端事件流 (没有写死的假日志)
         tail = "\n".join(logs[-60:])
         if self.txt_log.toPlainText() != tail:
             self.txt_log.setPlainText(tail)
@@ -470,6 +534,12 @@ class CoffeeWindow(QWidget):
     """主界面 (316x316 卡片 + 两个弹窗)。纯前端: 只读 snapshot / 转发 cmd_* / 收事件。"""
 
     def __init__(self, backend: Backend | None = None, auto: bool = True, theme: dict | None = None):
+        """咖啡豆主窗口 (348 外框 / 316x316 卡片)。
+
+        backend: 无头后端 (测试可注入); auto=True 时 600ms 后让后端跑启动自动化
+        (抓取/测速/启动核心), auto=False 给离屏测试用 (不触发任何网络动作)。
+        theme: 覆盖 DEFAULT_THEME 里的颜色 (将来换肤只传这一份字典)。
+        """
         super().__init__()
         self.theme = DEFAULT_THEME.copy()
         if theme:
@@ -505,6 +575,7 @@ class CoffeeWindow(QWidget):
 
     # ------------------------------------------------------------ 构建界面
     def _build_ui(self):
+        """搭界面: 顶栏(⚙ + Google 三态 + 状态胶囊) / 电源按钮 / 进度条 / 全局+拉取测速 / 当前线路条 / toast。"""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 16, 16)
 
@@ -604,6 +675,7 @@ class CoffeeWindow(QWidget):
 
     # ------------------------------------------------------------ 主题
     def apply_theme(self, theme: dict):
+        """应用主题 (参考稿色值): 更新卡片 QSS + 电源按钮配色。改样貌只动 DEFAULT_THEME。"""
         self.theme.update(theme)
         t = self.theme
         self.power_btn.set_theme(t)
@@ -637,6 +709,7 @@ class CoffeeWindow(QWidget):
 
     # ------------------------------------------------------------ 接后端事件
     def _wire_backend(self):
+        """把后端事件接到 Qt 桥 (后端回调在后台线程 → 信号排队到界面线程的槽)。"""
         b = self.backend
         brid = self._bridge
         b.on("log", lambda m: brid.log.emit(str(m)))
@@ -645,44 +718,42 @@ class CoffeeWindow(QWidget):
         b.on("speed_done", lambda rid, summary: brid.speed_done.emit(str(rid), summary))
         b.on("msg", lambda m: brid.msg.emit(str(m)))
         b.on("nodes", lambda: brid.nodes.emit())
+        # 只刷新显示的三个事件直接接 _render (Qt 允许槽的参数比信号少);
+        # 需要额外处理的 (日志/提示/节点列表重载) 才单独写槽。
         brid.log.connect(self._on_log)
-        brid.status.connect(self._on_status_event)
-        brid.testprog.connect(self._on_testprog)
-        brid.speed_done.connect(self._on_speed_done)
+        brid.status.connect(self._render)
+        brid.testprog.connect(self._render)
+        brid.speed_done.connect(self._render)
         brid.msg.connect(self._on_msg)
         brid.nodes.connect(self._on_nodes_event)
 
     # ------------------------------------------------------------ 后端事件
     def _on_log(self, text: str):
+        """收一行后端日志: 存进 _logs (只留最近 400 行); 设置弹窗开着就顺手刷它的日志框。"""
         self._logs.append(text)
         if len(self._logs) > 400:
             self._logs = self._logs[-400:]
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
             self._settings_dialog.refresh(self.backend.snapshot(), self._logs)
 
-    def _on_status_event(self):
-        self._render()
-
-    def _on_testprog(self, pct: float, _txt: str):
-        self._render()
-
-    def _on_speed_done(self, _rid: str, _summary):
-        self._render()
-
     def _on_msg(self, text: str):
+        """后端提醒 (msg 事件) → 界面 toast (不弹模态框; 换行压成一行, 过长截断)。"""
         self.show_toast(text.replace("\n", " ")[:60])
 
     def _on_nodes_event(self):
+        """节点/线路列表变了 (nodes 事件): 刷新主界面; 线路弹窗开着就重建它的列表。"""
         self._render()
         if self._nodes_dialog is not None and self._nodes_dialog.isVisible():
             self._nodes_dialog.reload_rows()
 
     def _on_timer(self):
+        """8 秒定时: 让后端按需重探一次 Google (三态), 并重画 (兜底外部变化)。"""
         self.backend.tick()
         self._render()
 
     # ------------------------------------------------------------ 提示
     def show_toast(self, text: str, ms: int = 1800):
+        """在卡片底部显示一条轻提示 (参考稿 mini-toast), ms 毫秒后自动隐藏。"""
         self.lbl_toast.setText(text)
         self.lbl_toast.adjustSize()
         w = min(self.lbl_toast.width(), self.card.width() - 40)
@@ -693,10 +764,16 @@ class CoffeeWindow(QWidget):
         self._toast_timer.start(ms)
 
     def _hide_toast(self):
+        """toast 定时到点 → 隐藏。"""
         self.lbl_toast.hide()
 
     # ------------------------------------------------------------ 状态渲染 (只读 snapshot)
     def _status_text(self, snap: dict) -> str:
+        """状态胶囊文案, 优先级: 测速中 > 其它忙碌 > 后台下载测速 > 加速中/未加速。
+
+        这样测速时不会只看到"加速中"而不知道正在测 (参考稿里没有忙状态, 这是按后端的
+        busy/test/speed 真实状态补上的)。
+        """
         test = snap["test"]
         busy = snap["busy"]
         if test["running"]:
@@ -710,26 +787,28 @@ class CoffeeWindow(QWidget):
         return "● 加速中" if snap["core"]["running"] else "● 未加速"
 
     def _render(self):
+        """**唯一**的显示刷新入口: 只读 backend.snapshot(), 不写任何业务状态。
+
+        什么时候调: 初始化、每个后端事件 (status/testprog/speed_done/nodes)、8 秒定时、
+        以及测试里直接调。按钮文案/可用性都从 snapshot 推 (如测速中 = 「✕ 取消测速」,
+        自动测速中 = 「⏳ 自动测速中…」可点=排队, 忙 = 禁用), 不在前端写业务分支。
+        """
         snap = self.backend.snapshot()
         self._snap = snap
         t = self.theme
         core, test, busy = snap["core"], snap["test"], snap["busy"]
         running = bool(core["running"])
 
-        # ---- 状态胶囊
+        # ---- 状态胶囊 (忙碌=主色淡底 / 加速中=绿 / 空闲=灰)
         self.lbl_status.setText(self._status_text(snap))
         if test["running"] or snap["speed"]["pending"]:
             self.lbl_status.setStyleSheet(
-                f"QLabel#StatusPill {{ background: rgba(139,94,60,0.14); color: {t['primary']};"
-                f" border-radius: 12px; padding: 5px 11px; font-size: 11.5px; font-weight: 700; }}")
+                _status_pill_qss(t, "rgba(139,94,60,0.14)", t["primary"]))
         elif running:
             self.lbl_status.setStyleSheet(
-                f"QLabel#StatusPill {{ background: rgba(91,140,90,0.16); color: {t['accent_on']};"
-                f" border-radius: 12px; padding: 5px 11px; font-size: 11.5px; font-weight: 700; }}")
+                _status_pill_qss(t, "rgba(91,140,90,0.16)", t["accent_on"]))
         else:
-            self.lbl_status.setStyleSheet(
-                f"QLabel#StatusPill {{ background: {t['bg_soft']}; color: {t['text_sub']};"
-                f" border-radius: 12px; padding: 5px 11px; font-size: 11.5px; font-weight: 700; }}")
+            self.lbl_status.setStyleSheet(_status_pill_qss(t, t["bg_soft"], t["text_sub"]))
 
         # ---- Google 三态 (ok / 明确不可达 / 超时未确定 / 未检测)
         g = snap["google"]
@@ -756,12 +835,7 @@ class CoffeeWindow(QWidget):
         # ---- 全局代理按钮
         g_on = bool(snap["system_proxy"]["on"])
         self.btn_global.setText("🌐 全局: 开" if g_on else "🌐 全局: 关")
-        self.btn_global.setStyleSheet(
-            (f"QPushButton {{ background: {t['primary']}; color: #FFFBF7; border: none;"
-             f" border-radius: 14px; font-size: 13px; font-weight: 600; }}") if g_on else
-            (f"QPushButton {{ background: {t['bg_soft']}; color: {t['text_main']}; border: none;"
-             f" border-radius: 14px; font-size: 13px; font-weight: 600; }}"
-             f"QPushButton:hover {{ background: {t['bg_soft_hover']}; }}"))
+        self.btn_global.setStyleSheet(_global_btn_qss(t, g_on))
         self.btn_global.setEnabled(not busy["active"])
 
         # ---- 拉取测速按钮: 文字/可用性跟真实状态 (测速中=取消 / 自动测速=排队)
@@ -805,9 +879,12 @@ class CoffeeWindow(QWidget):
 
     # ------------------------------------------------------------ 点击处理 (只转发给后端)
     def _on_power(self):
+        """主按钮点击 → 后端 cmd_toggle_power (核心在跑就停、没跑就启; 判断在后端)。"""
         self.backend.cmd_toggle_power()
 
     def _on_global(self):
+        """🌐 全局代理按钮: 开之前弹一次确认 (改的是 Windows 系统代理, 要用户点头);
+        关不需要确认。真正的开关动作交给 backend.cmd_global(on)。"""
         on = bool(self.backend.snapshot()["system_proxy"]["on"])
         if not on:
             ret = QMessageBox.question(
@@ -823,10 +900,16 @@ class CoffeeWindow(QWidget):
             self.backend.cmd_global(False)
 
     def _on_refresh(self):
+        """「拉取测速」按钮 → backend.cmd_fetch_and_test()。
+
+        后端按当前状态决定语义: 空闲→抓取+测速; 测速中→取消(用户测速)/排队(自动测速);
+        抓取中→忽略。前端不写这些判断 (避免两处口径)。
+        """
         self.backend.cmd_fetch_and_test()
 
     # ------------------------------------------------------------ 弹窗
     def open_nodes(self):
+        """打开线路弹窗 (懒创建, 之后复用同一个实例; 每次打开都按后端最新状态重建列表)。"""
         if self._nodes_dialog is None:
             self._nodes_dialog = NodesDialog(self.backend, self.theme, self)
         self._nodes_dialog.refresh_all()
@@ -835,6 +918,7 @@ class CoffeeWindow(QWidget):
         self._nodes_dialog.raise_()
 
     def open_settings(self):
+        """打开设置/日志弹窗 (同上, 懒创建 + 打开时用真实状态刷新)。"""
         if self._settings_dialog is None:
             self._settings_dialog = SettingsDialog(self, self.backend, self.theme, self)
         self._settings_dialog.refresh(self.backend.snapshot(), self._logs)
@@ -844,17 +928,21 @@ class CoffeeWindow(QWidget):
 
     # ------------------------------------------------------------ 无边框拖动
     def mousePressEvent(self, event):
+        """无边框窗口拖动 (参考稿做法): 记下按下点相对窗口左上角的偏移。"""
         if event.button() == Qt.LeftButton:
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, event):
+        """按住左键移动 → 跟着鼠标挪窗口。"""
         if self._drag_pos is not None and (event.buttons() & Qt.LeftButton):
             self.move(event.globalPosition().toPoint() - self._drag_pos)
 
     def mouseReleaseEvent(self, event):
+        """松开鼠标 → 结束拖动。"""
         self._drag_pos = None
 
     def closeEvent(self, event):
+        """关窗: 停定时器 → backend.close() (取消测速/后台下载测速、停轮询线程) → 藏掉弹窗。"""
         self._timer.stop()
         try:
             self.backend.close()

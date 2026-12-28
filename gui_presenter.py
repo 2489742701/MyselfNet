@@ -24,6 +24,10 @@ def current_route_of(state: dict, live_route: str = "") -> str:
 
 
 def _tags_for(state: dict, route: str, best: str) -> list:
+    """当前线路的站点标签: 手动换过线路 (route != best) 时用 route_tags, 否则用 best_tags。
+
+    不能一律用 best_tags —— 那会把最优那条线路的 [G/H] 贴到另一条线路上 (张冠李戴)。
+    """
     # 手动选过线路时, route != best: 标签要用**本条线路**的, 不能用最优那条的。
     if route and route != best:
         return state.get("route_tags") or []
@@ -77,6 +81,7 @@ def stats_text(state: dict, live_route: str = "") -> str:
 
 
 def _best_delay(r: dict) -> int:
+    """一行测速结果里能用的最小延迟 (ms); 两个站点都没测出来 → 10**9 (排最后)。"""
     ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
     ds = [x for x in ds if x is not None]
     return min(ds) if ds else 10 ** 9

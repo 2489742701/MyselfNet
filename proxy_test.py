@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -53,13 +54,29 @@ def _atomic_write_json(path: Path, obj) -> None:
 
     非原子写会留下半截文件 —— 进程被杀 / 断电时, speedtest_results.json 只写了一半,
     下次启动读出来就是坏 JSON, 用户的历史测速结果全丢。
+
+    与 proxy_common._write_json 同样的两个 Windows 细节: 临时名每个写者独有
+    (pid+线程号); os.replace 遇到"文件正被读"的 PermissionError 短暂重试
+    (结果文件会被界面/后台测速读取, 偶发的 WinError 5 不能直接当写失败)。
     """
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        last: Exception | None = None
+        for i in range(12):
+            try:
+                os.replace(str(tmp), str(path))
+                return
+            except PermissionError as e:
+                last = e
+                time.sleep(0.01 * (i + 1))
+        raise last if last is not None else OSError("os.replace 失败")
     except Exception as e:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
         log(f"写入 {path.name} 失败: {type(e).__name__}: {e}")
 
 
