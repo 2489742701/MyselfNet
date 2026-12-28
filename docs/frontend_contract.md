@@ -157,10 +157,14 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | `cmd_set_mode(mode)` | 切选线模式：立刻落盘 `set_select_mode` → `apply_select_mode` 重选并挂载；`download` 缺速度数据时后台补测后重选 | 非法 mode → `msg` + 不改 |
 | `cmd_select_node(name)` | 手动选线路：`set_group BEST/PROXY` → state.route(manual)+route_* 实测字段 | 失败只 log，不改 state |
 | `cmd_launch_browser(url=None)` | 打开系统浏览器（Edge/Chrome）走代理 = `smart_tools.launch_app`；核心没跑 → `msg`「请先点「开始加速」」 | 防连点：`launching` 期间重复调用忽略 |
+| `cmd_apps() -> list[dict]` | 软件盒子列表（`smart_tools.load_apps`：默认 Edge/Chrome + 用户添加的） | 同步返回 |
+| `cmd_add_app(name, exe) -> bool` | 添加程序到软件盒子（按文件名自动识别浏览器 → `smart_tools.add_app`） | exe 不存在 → `msg` + False |
+| `cmd_remove_app(exe)` | 从软件盒子移除程序（默认浏览器下次会自动回来） | |
+| `cmd_launch_app(exe)` | 从软件盒子走代理启动指定程序（与 `cmd_launch_browser` 同一套防连点/前置检查） | |
 | `cmd_autostart(on)` | 开机自启 | `app_launcher.apply_actions(autostart=)` |
 | `cmd_make_shortcut()` | 创建桌面 + 开始菜单快捷方式 | |
 | `cmd_add_custom_routes(text) -> (added, failed)` | 粘贴 URI/订阅 → `proxy_common.add_custom_routes` | 同步返回计数 |
-| `startup()` | 启动自动化（数据过期抓取 → 自动测速 → 启动核心 → 定时任务） | 前端窗口显示后调一次（`auto=True`） |
+| `startup()` | 启动自动化（数据过期抓取 → 自动测速 → 启动核心 → 定时任务） | 前端窗口显示后调一次（`auto=True`）；首次使用（无测速结果）忙碌文案为「首次初始化中…（抓取节点+全量测速, 最长约15分钟）」 |
 | `refresh_google()` | 需要时发起一次 Google 三态探测（有 inflight 去重；线路变/核心停会作废旧结论） | 操作后 / 定时调 |
 | `tick()` | 前端定时（约 8 秒）调用：内部就是 `refresh_google()` | |
 | `kick_poll()` / `close()` | 唤醒轮询 / 关窗清理（取消测速与后台测速, 停轮询） | |
@@ -216,6 +220,7 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | 设置弹窗：开机自启开关 | `SettingsDialog.btn_autostart` | `cmd_autostart(on)`（真写计划任务） |
 | 设置弹窗：创建桌面快捷方式 | `SettingsDialog.btn_shortcut` | `cmd_make_shortcut()` |
 | （新增）打开 Edge（走代理） | `SettingsDialog.btn_edge` | `cmd_launch_browser()` |
+| （新增）软件盒行 + 软件盒子弹窗 | `btn_apps` / `AppsDialog` | `cmd_apps` / `cmd_add_app` / `cmd_remove_app` / `cmd_launch_app` |
 | 设置弹窗：运行日志 | `SettingsDialog.txt_log` | `log` 事件流（真实，无 mock） |
 | （新增）退出程序 | `SettingsDialog.btn_quit` | `close()` → `backend.close()` |
 | mini-toast | `lbl_toast`（`msg` 事件） | `msg` |

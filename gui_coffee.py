@@ -10,10 +10,10 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPropertyAnimation, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QInputDialog, QLabel,
+    QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QVBoxLayout, QWidget,
 )
@@ -66,6 +66,38 @@ def _soft_button_qss(t: dict, radius: int = 12, height_font: str = "12.5px") -> 
             f" border-radius: {radius}px; padding: 0 12px; font-size: {height_font};"
             f" font-weight: 600; text-align: left; }}"
             f"QPushButton:hover {{ background: {t['bg_soft_hover']}; }}")
+
+
+def _pop_anim(dialog) -> QPropertyAnimation:
+    """弹窗「圆滚滚」弹出动画: 缩放 0.6→1 (OutBack 过冲回弹) + 淡入, 260ms。
+
+    过冲 = OutBack 的曲线超过 1 再落回来, 面板视觉上像果冻一样鼓一下再收住。
+    """
+    geo = dialog.frameGeometry()
+
+    a_size = QPropertyAnimation(dialog, b"size")
+    a_size.setDuration(260)
+    a_size.setStartValue(QSize(int(geo.width() * 0.6), int(geo.height() * 0.6)))
+    a_size.setEndValue(QSize(geo.width(), geo.height()))
+    a_size.setEasingCurve(QEasingCurve.OutBack)
+
+    a_fade = QPropertyAnimation(dialog, b"windowOpacity")
+    a_fade.setDuration(160)
+    a_fade.setStartValue(0.0)
+    a_fade.setEndValue(1.0)
+    a_fade.setEasingCurve(QEasingCurve.OutQuad)
+
+    def _keep_center():
+        """缩放时保持弹窗中心不动 (size 动画默认钉住左上角, 会往右下歪)。"""
+        g = dialog.frameGeometry()
+        g.moveCenter(geo.center())
+        dialog.move(g.topLeft())
+
+    a_size.valueChanged.connect(lambda _v: _keep_center())
+    group = QParallelAnimationGroup(dialog)
+    group.addAnimation(a_size)
+    group.addAnimation(a_fade)
+    return group
 
 
 def _status_pill_qss(t: dict, bg: str, color: str) -> str:
@@ -247,6 +279,15 @@ class BasePopupDialog(QDialog):
         layout.addWidget(self.scroll)
 
         self.apply_theme(theme)
+        self._pop_group = None            # 圆滚滚弹出动画 (每次 show() 重放)
+
+    def showEvent(self, event):
+        """每次显示都重放弹出动画 (缩放过冲回弹 + 淡入)。"""
+        super().showEvent(event)
+        if self._pop_group is not None:
+            self._pop_group.stop()
+        self._pop_group = _pop_anim(self)
+        self._pop_group.start()
 
     def apply_theme(self, t: dict):
         """把主题色刷到弹窗面板/按钮 (颜色都来自 DEFAULT_THEME, 改主题只改那一处)。"""
@@ -529,6 +570,102 @@ class SettingsDialog(BasePopupDialog):
             + (f"\n{core.get('stats_text')}" if core.get("stats_text") else ""))
 
 
+# ---------------------------------------------------------------- 软件盒子弹窗
+class AppsDialog(BasePopupDialog):
+    """软件盒子: 走代理启动的应用列表 (默认 Edge/Chrome) + 添加/移除。
+
+    数据全部来自 backend.cmd_apps() (smart_tools.load_apps) —— 没有写死的假应用;
+    添加/移除/启动都转发成 backend.cmd_* 命令。
+    """
+
+    ROW_H = 42
+
+    def __init__(self, window, backend: Backend, theme: dict, parent=None):
+        super().__init__("软件盒子", theme, parent, size=(380, 460))
+        self.window = window
+        self.backend = backend
+        self.theme = dict(theme)
+
+        t = self.theme
+        hint = QLabel("列表里的软件启动时自动走代理 (127.0.0.1:7890)。")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {t['text_sub']}; font-size: 10.5px;")
+        self.body_layout.addWidget(hint)
+
+        self.list_layout = QVBoxLayout()
+        self.list_layout.setContentsMargins(0, 0, 0, 0)
+        self.list_layout.setSpacing(6)
+        self.body_layout.addLayout(self.list_layout)
+
+        add = QHBoxLayout()
+        add.setSpacing(6)
+        self.btn_add = QPushButton("＋ 添加软件…")
+        self.btn_add.setFixedHeight(38)
+        self.btn_add.setCursor(Qt.PointingHandCursor)
+        self.btn_add.setStyleSheet(_soft_button_qss(t))
+        self.btn_add.clicked.connect(self._add_app)
+        self.btn_reload = QPushButton("⟳")
+        self.btn_reload.setFixedSize(38, 38)
+        self.btn_reload.setCursor(Qt.PointingHandCursor)
+        self.btn_reload.setToolTip("刷新列表")
+        self.btn_reload.clicked.connect(self.reload_rows)
+        add.addWidget(self.btn_add, 1)
+        add.addWidget(self.btn_reload)
+        self.body_layout.addLayout(add)
+        self.body_layout.addStretch(1)
+
+        self._app_rows: dict[str, QPushButton] = {}   # exe → 行按钮
+        self.reload_rows()
+
+    def _row_qss(self, current: bool) -> str:
+        """软件行按钮 QSS (与线路行同款: 白底圆角, 启动过的行加主色描边)。"""
+        t = self.theme
+        border = t["primary"] if current else t["border"]
+        return (f"QPushButton {{ background: #FFFFFF; color: {t['text_main']};"
+                f" border: 1px solid {border}; border-radius: 12px; font-size: 12px;"
+                f" font-weight: 600; text-align: left; padding: 0 12px; }}"
+                f"QPushButton:hover {{ border-color: {t['primary']}; }}")
+
+    def reload_rows(self):
+        """按 backend.cmd_apps() 重建软件列表 (全删重建, 行数少这样最简单可靠)。"""
+        while self.list_layout.count():
+            item = self.list_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._app_rows.clear()
+        apps = self.backend.cmd_apps()
+        for a in apps:
+            exe = str(a.get("exe") or "")
+            btn = QPushButton(f"🚀 {a.get('name') or Path(exe).stem}")
+            btn.setFixedHeight(self.ROW_H)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip(exe)
+            btn.setStyleSheet(self._row_qss(False))
+            btn.clicked.connect(lambda _=False, e=exe: self._launch(e))
+            self.list_layout.addWidget(btn)
+            self._app_rows[exe] = btn
+        if not apps:
+            empty = QLabel("还没有软件, 点「＋ 添加软件…」加一个")
+            empty.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 11px;")
+            empty.setAlignment(Qt.AlignCenter)
+            self.list_layout.addWidget(empty)
+
+    def _launch(self, exe: str):
+        """点某行 → 后端走代理启动该软件 (防连点/前置检查都在后端)。"""
+        self.backend.cmd_launch_app(exe)
+
+    def _add_app(self):
+        """选一个 exe 加进软件盒子 (QFileDialog; 名字默认取文件名)。"""
+        path, _f = QFileDialog.getOpenFileName(
+            self, "选择程序", "",
+            "程序 (*.exe);;所有文件 (*.*)")
+        if not path:
+            return
+        if self.backend.cmd_add_app("", path):
+            self.reload_rows()
+
+
 # ---------------------------------------------------------------- 主窗口 (咖啡豆卡片)
 class CoffeeWindow(QWidget):
     """主界面 (316x316 卡片 + 两个弹窗)。纯前端: 只读 snapshot / 转发 cmd_* / 收事件。"""
@@ -548,6 +685,7 @@ class CoffeeWindow(QWidget):
         self._logs: list[str] = []
         self._nodes_dialog: NodesDialog | None = None
         self._settings_dialog: SettingsDialog | None = None
+        self._apps_dialog: AppsDialog | None = None
         self._snap: dict = self.backend.snapshot()
         self._drag_pos: QPoint | None = None
 
@@ -652,6 +790,16 @@ class CoffeeWindow(QWidget):
         row.addWidget(self.btn_global)
         row.addWidget(self.btn_refresh)
         layout.addLayout(row)
+
+        layout.addSpacing(10)
+
+        # 软件盒行: 一键打开软件盒子 (添加/启动走代理的软件)
+        self.btn_apps = QPushButton("📦 软件盒子")
+        self.btn_apps.setFixedHeight(40)
+        self.btn_apps.setCursor(Qt.PointingHandCursor)
+        self.btn_apps.setToolTip("添加软件, 启动时自动走代理")
+        self.btn_apps.clicked.connect(self.open_apps)
+        layout.addWidget(self.btn_apps)
 
         layout.addSpacing(10)
 
@@ -827,9 +975,10 @@ class CoffeeWindow(QWidget):
         # ---- 电源按钮 (忙碌/取消/排队都由 snapshot 决定; 不写死)
         if busy["active"] and not test["running"]:
             label = "处理中…"
-            if "启动" in (busy["label"] or ""):
+            bl = busy["label"] or ""
+            if "初始化" in bl or "启动" in bl:
                 label = "启动中…"
-            elif "停止" in (busy["label"] or ""):
+            elif "停止" in bl:
                 label = "停止中…"
             self.power_btn.set_state(running, label, busy=True)
             self.power_btn.setEnabled(False)
@@ -932,6 +1081,15 @@ class CoffeeWindow(QWidget):
         self._settings_dialog.show()
         self._settings_dialog.raise_()
 
+    def open_apps(self):
+        """打开软件盒子弹窗 (懒创建; 每次打开都按 apps.json 重建列表)。"""
+        if self._apps_dialog is None:
+            self._apps_dialog = AppsDialog(self, self.backend, self.theme, self)
+        self._apps_dialog.reload_rows()
+        self._apps_dialog.move(self.mapToGlobal(QPoint(32, 32)))
+        self._apps_dialog.show()
+        self._apps_dialog.raise_()
+
     # ------------------------------------------------------------ 无边框拖动
     def mousePressEvent(self, event):
         """无边框窗口拖动 (参考稿做法): 记下按下点相对窗口左上角的偏移。"""
@@ -958,5 +1116,7 @@ class CoffeeWindow(QWidget):
             self._nodes_dialog.hide()
         if self._settings_dialog is not None:
             self._settings_dialog.hide()
+        if self._apps_dialog is not None:
+            self._apps_dialog.hide()
         event.accept()
         super().closeEvent(event)

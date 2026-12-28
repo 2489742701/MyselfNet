@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from pathlib import Path
 
 import app_launcher
 import proxy_common as pc
@@ -65,6 +66,14 @@ MODE_OPTIONS = [{"id": m, "label": pt.MODE_LABELS[m]} for m in pt.SELECT_MODES]
 DEFAULT_MODE = pt.DEFAULT_SELECT_MODE
 
 CONTRACT_VERSION = 1
+
+#: 按文件名猜是不是浏览器 (决定软件盒子里给它挂 --proxy-server 还是环境变量)
+_BROWSER_EXES = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe",
+                 "vivaldi.exe", "360se.exe", "360chrome.exe", "qqbrowser.exe", "sogouexplorer.exe"}
+
+
+def _looks_like_browser(exe: str) -> bool:
+    return Path(exe).name.lower() in _BROWSER_EXES
 
 
 class Backend:
@@ -857,13 +866,92 @@ class Backend:
             self._log(f"!! 添加自定义线路失败: {type(e).__name__}: {e}")
             return 0, 0
 
+    # ------------------------------------------------------------ 命令: 软件盒子 (apps.json 管理 + 走代理启动)
+    def cmd_apps(self) -> list[dict]:
+        """软件盒子列表 (smart_tools.load_apps: 默认 Edge/Chrome + 用户自己加的)。"""
+        try:
+            return smart_tools.load_apps()
+        except Exception as e:
+            self._log(f"!! 读取软件列表失败: {type(e).__name__}: {e}")
+            return []
+
+    def cmd_add_app(self, name: str, exe: str) -> bool:
+        """往软件盒子添加一个程序 (浏览器给 browser=True, 走代理启动)。"""
+        exe = str(exe or "").strip().strip('"')
+        name = str(name or "").strip()
+        if not exe or not Path(exe).exists():
+            self._emit("msg", f"找不到程序: {exe or '(空路径)'}")
+            return False
+        browser = _looks_like_browser(exe)
+
+        def work():
+            app = smart_tools.add_app(name, exe, browser=browser)
+            self._log(f"✓ 已添加到软件盒子: {app['name']}"
+                      + (" (浏览器, 走代理)" if browser else " (走代理环境变量)"))
+
+        self._run_async("", work, "backend-add-app",
+                        done=lambda: self._emit("status"),
+                        on_error="!! 添加软件失败: {what}")
+        return True
+
+    def cmd_remove_app(self, exe: str) -> None:
+        """从软件盒子移除一个程序 (默认浏览器下次 load_apps 会自动回来, 允许移除)。"""
+
+        def work():
+            smart_tools.remove_app(str(exe))
+            self._log("✓ 已从软件盒子移除")
+
+        self._run_async("", work, "backend-remove-app",
+                        done=lambda: self._emit("status"),
+                        on_error="!! 移除软件失败: {what}")
+
+    def cmd_launch_app(self, exe: str) -> None:
+        """从软件盒子启动指定程序 (走代理; 与 cmd_launch_browser 同一套防连点)。"""
+        if self._launching:
+            self._log("正在启动软件, 请稍候…")
+            return
+        app = next((a for a in self.cmd_apps() if a.get("exe", "").lower() == str(exe).lower()),
+                   None)
+        if not app:
+            self._emit("msg", "软件不存在, 请刷新软件盒子")
+            return
+        self._launching = True
+        self._emit("status")
+
+        def work():
+            if not (self.core_running or core_running()):
+                self._emit("msg", "请先点「开始加速」，再启动软件")
+                return
+            smart_tools.launch_app(app, MIXED_PORT, app.get("home") or None)
+            mode = "独立配置" if app.get("isolated") else "系统原配置" if app.get("browser") else "代理环境变量"
+            self._log(f"✓ 启动 {app['name']} ({mode}, 走代理)")
+
+        def done():
+            self._launching = False
+            self._emit("status")
+
+        def work_guarded():
+            try:
+                work()
+            except Exception as e:
+                self._emit("msg", str(e))
+
+        self._run_async("", work_guarded, "backend-launch-app", done=done)
+
     # ------------------------------------------------------------ 启动自动化 (数据过期自动抓+测速+启动核心)
     def startup(self) -> None:
         """启动时全自动: 数据过期就抓 → 没有/过期测速结果就自动测速 → 核心没跑就按最优线路启动。
 
         前端在窗口显示后调用一次 (后台线程执行, 不阻塞 UI)。
+        首次使用 (没有任何测速结果) 时提示会写明「首次初始化」, 全量测速最长可达 15 分钟,
+        避免用户以为程序卡死。
         """
-        self._run_async("启动中…", self._do_startup, "backend-startup",
+        try:
+            cold = not any(r.get("ok") for r in self._load_results())
+        except Exception:
+            cold = False
+        self._run_async("首次初始化中… (抓取节点+全量测速, 最长约15分钟)" if cold
+                        else "启动中…", self._do_startup, "backend-startup",
                         done=self.kick_poll, on_error="自动任务启动失败: {what}")
 
     def _do_startup(self) -> None:
@@ -883,8 +971,11 @@ class Backend:
             self._emit("nodes")
         has_nodes = any(r.get("ok") for r in self._load_results())
         if not has_nodes or self._results_stale():
-            self._log("没有测速结果, 开始自动测速…" if not has_nodes
-                      else "测速结果已过期, 开始自动测速…")
+            if not has_nodes:
+                self._log("首次初始化: 没有测速结果, 开始全量测速 (节点多时最长约15分钟, "
+                          "请耐心等待, 进度条会实时更新)…")
+            else:
+                self._log("测速结果已过期, 开始自动测速…")
             self.test_wait_done = threading.Event()
             self.cmd_test(remount=True, auto=True)
             ev = self.test_wait_done
