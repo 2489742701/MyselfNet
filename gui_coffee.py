@@ -104,6 +104,39 @@ def _pop_anim(dialog) -> QPropertyAnimation:
     return group
 
 
+def _back_anim(dialog) -> QParallelAnimationGroup:
+    """弹窗「返回键」收起动画: 缩小 1→0.6 (InBack) + 淡出, 结束后回调 _finish_back。
+
+    与 _pop_anim 对称: 打开是果冻鼓开 (OutBack), 返回是果冻咽下去 (InBack), Q 弹不生硬。
+    """
+    geo = dialog.frameGeometry()
+
+    a_size = QPropertyAnimation(dialog, b"size")
+    a_size.setDuration(240)
+    a_size.setStartValue(QSize(geo.width(), geo.height()))
+    a_size.setEndValue(QSize(int(geo.width() * 0.6), int(geo.height() * 0.6)))
+    a_size.setEasingCurve(QEasingCurve.InBack)
+
+    a_fade = QPropertyAnimation(dialog, b"windowOpacity")
+    a_fade.setDuration(180)
+    a_fade.setStartValue(1.0)
+    a_fade.setEndValue(0.0)
+    a_fade.setEasingCurve(QEasingCurve.InQuad)
+
+    def _keep_center():
+        """缩小时同样保持中心不动 (与弹出动画同一套居中逻辑)。"""
+        g = dialog.frameGeometry()
+        g.moveCenter(geo.center())
+        dialog.move(g.topLeft())
+
+    a_size.valueChanged.connect(lambda _v: _keep_center())
+    group = QParallelAnimationGroup(dialog)
+    group.addAnimation(a_size)
+    group.addAnimation(a_fade)
+    group.finished.connect(dialog._finish_back)
+    return group
+
+
 def _status_pill_qss(t: dict, bg: str, color: str) -> str:
     """主窗口右上角状态胶囊 (三分支共用同一布局, 只有底色/前景色不同)。"""
     return (f"QLabel#StatusPill {{ background: {bg}; color: {color};"
@@ -249,6 +282,7 @@ class BasePopupDialog(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setModal(False)
         self.setFixedSize(*size)
+        self._base_size = tuple(size)     # 动画缩放后要能复位回的基准尺寸
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -263,13 +297,21 @@ class BasePopupDialog(QDialog):
         header = QFrame()
         header.setObjectName("PopupHeader")
         h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(16, 10, 12, 10)
+        h_layout.setContentsMargins(12, 10, 12, 10)
         title_lbl = QLabel(title)
         title_lbl.setStyleSheet("font-size: 13.5px; font-weight: 700;")
+        # 返回键 (‹): 播 Q 弹收起动画后回主窗口 —— 与右上角 × (直接隐藏) 并存
+        self.btn_back = QPushButton("‹")
+        self.btn_back.setFixedSize(26, 26)
+        self.btn_back.setCursor(Qt.PointingHandCursor)
+        self.btn_back.setToolTip("返回")
+        self.btn_back.clicked.connect(self.go_back)
         self.btn_close = QPushButton("×")
         self.btn_close.setFixedSize(26, 26)
         self.btn_close.setCursor(Qt.PointingHandCursor)
         self.btn_close.clicked.connect(self.hide)
+        h_layout.addWidget(self.btn_back)
+        h_layout.addSpacing(6)
         h_layout.addWidget(title_lbl)
         h_layout.addStretch()
         h_layout.addWidget(self.btn_close)
@@ -287,14 +329,36 @@ class BasePopupDialog(QDialog):
 
         self.apply_theme(theme)
         self._pop_group = None            # 圆滚滚弹出动画 (每次 show() 重放)
+        self._back_group = None           # 返回键收起动画 (防重入)
 
     def showEvent(self, event):
         """每次显示都重放弹出动画 (缩放过冲回弹 + 淡入)。"""
         super().showEvent(event)
+        # 上次收起动画可能停在缩小/半透明状态: 先复位尺寸与不透明度, 弹出动画才干净
+        self.setWindowOpacity(1.0)
+        self.setFixedSize(*self._base_size)
         if self._pop_group is not None:
             self._pop_group.stop()
         self._pop_group = _pop_anim(self)
         self._pop_group.start()
+
+    def go_back(self):
+        """返回键: 播放收起动画 (InBack 缩小+淡出), finished 里真正 hide()。
+
+        动画期间再点返回直接忽略 (_back_group 防重入); × 关闭不走动画 (保持原行为)。
+        """
+        if self._back_group is not None and self._back_group.state() == QPropertyAnimation.Running:
+            return
+        if self._pop_group is not None:
+            self._pop_group.stop()
+        self._back_group = _back_anim(self)
+        self._back_group.start()
+
+    def _finish_back(self):
+        """收起动画结束: 真正藏掉并复位 (尺寸/不透明度), 下次打开弹出动画从头放。"""
+        self.hide()
+        self.setWindowOpacity(1.0)
+        self.setFixedSize(*self._base_size)
 
     def apply_theme(self, t: dict):
         """把主题色刷到弹窗面板/按钮 (颜色都来自 DEFAULT_THEME, 改主题只改那一处)。"""
@@ -328,7 +392,7 @@ class NodesDialog(BasePopupDialog):
 
         所有行来自 `backend.nodes()` (真结果), 当前线路带 ★; 点击行 → backend.cmd_select_node()。
         """
-        super().__init__("选择加速线路", theme, parent, size=(420, 560))
+        super().__init__("选择加速线路", theme, parent, size=(420, 620))
         self.backend = backend
         self.theme = dict(theme)
         self.row_buttons: dict[str, QPushButton] = {}     # 节点名 → 行按钮 (与列表一一对应)
@@ -494,7 +558,7 @@ class SettingsDialog(BasePopupDialog):
         开关状态、日志文本都不是写死的: 由 CoffeeWindow 在每次 _render() 时用
         snapshot()["autostart"] 与后端 log 事件流来刷新 (refresh)。
         """
-        super().__init__("设置与日志", theme, parent, size=(380, 520))
+        super().__init__("设置与日志", theme, parent, size=(380, 560))
         self.window = window
         self.backend = backend
         self.theme = dict(theme)
@@ -619,7 +683,7 @@ class AppsDialog(BasePopupDialog):
 
     def __init__(self, window, backend: Backend, theme: dict, parent=None):
         """window 只用来打开后居中/托举, backend 转发命令, theme 快照一份供局部配色。"""
-        super().__init__("软件盒子", theme, parent, size=(380, 460))
+        super().__init__("软件盒子", theme, parent, size=(380, 520))
         self.window = window
         self.backend = backend
         self.theme = dict(theme)
@@ -907,6 +971,14 @@ class CoffeeWindow(QWidget):
         self.btn_mode.clicked.connect(self.open_nodes)
         ml = QHBoxLayout(self.btn_mode)
         ml.setContentsMargins(12, 0, 12, 0)
+        # 猫咪 logo 角标 (assets/windoworld.png): 品牌落位在底栏线路条, 纯展示
+        if not self._icon.isNull():
+            self.lbl_logo_bottom = QLabel()
+            self.lbl_logo_bottom.setFixedSize(26, 26)
+            self.lbl_logo_bottom.setPixmap(self._icon.pixmap(26, 26))
+            self.lbl_logo_bottom.setAlignment(Qt.AlignCenter)
+            ml.addWidget(self.lbl_logo_bottom)
+            ml.addSpacing(6)
         self.lbl_mode_name = QLabel("☕ 尚未选线")
         self.lbl_mode_ping = QLabel("—  ›")
         self.lbl_mode_ping.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 11px;")
