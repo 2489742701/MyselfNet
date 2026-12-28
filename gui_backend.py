@@ -430,6 +430,130 @@ class Backend:
 
         threading.Thread(target=ping, daemon=True, name="google-probe").start()
 
+    # ------------------------------------------------------------ 自动回归
+    #: 回归报告落盘位置 (动态引用 pc.RUNTIME, 测试重定向后跟着走)
+    REGRESSION_FILE = "regression_report.json"
+
+    def _regression_path(self) -> Path:
+        return Path(pc.RUNTIME) / self.REGRESSION_FILE
+
+    def run_regression(self, auto: bool = False) -> dict:
+        """完整回归: 每轮测速完成后自动跑, 检查"列表能不能刷出来/连接能不能连/展示是否正常"。
+
+        检查项 (全部只读, 不改变任何状态):
+        1. nodes_list   节点列表非空且能正常生成行 (前端列表数据源)
+        2. snapshot     契约快照字段完整 (前端展示数据源, 缺字段=展示会崩)
+        3. core         核心进程在跑
+        4. route        当前线路有值且在节点表里
+        5. proxy        经代理出网探测 (Google 三态, 复用 probe_google_via_proxy)
+        6. system_proxy 系统代理开启 (提示级, 不算失败)
+
+        结果写 runtime/regression_report.json, 逐项写日志; 全绿打 ✓ 汇总行,
+        有红打 !! 汇总行。auto=True 时静默跑 (只在有问题时多说话)。
+        """
+        checks: list[dict] = []
+
+        def add(name: str, ok: bool, detail: str, warn: bool = False) -> None:
+            checks.append({"name": name, "ok": bool(ok) and not warn,
+                           "warn": warn, "detail": detail})
+
+        # 1. 节点列表
+        try:
+            rows = self.nodes(limit=0)
+            total = sum(1 for r in self._load_results() if r.get("ok"))
+            if rows and total:
+                add("nodes_list", True, f"{total} 个可用节点, 列表可生成 ({len(rows)} 行)")
+            elif total:
+                add("nodes_list", True, f"{total} 个可用节点 (列表行按排序生成)")
+            else:
+                add("nodes_list", False, "没有可用节点 —— 列表会是空的")
+        except Exception as e:
+            add("nodes_list", False, f"列表生成异常: {type(e).__name__}: {e}")
+
+        # 2. 契约快照 (前端展示数据源)
+        try:
+            snap = self.snapshot()
+            missing = [k for k in ("core", "google", "system_proxy", "autostart",
+                                   "mode", "test", "speed", "traffic", "node_count")
+                       if k not in snap]
+            if missing:
+                add("snapshot", False, f"快照缺字段: {', '.join(missing)}")
+            else:
+                add("snapshot", True, "快照字段完整 (前端展示数据源正常)")
+        except Exception as e:
+            add("snapshot", False, f"快照生成异常: {type(e).__name__}: {e}")
+
+        # 3. 核心
+        try:
+            running = core_running()
+        except Exception:
+            running = False
+        add("core", running, "核心进程在跑" if running else "核心未运行 (代理连接会失败)")
+
+        # 4. 当前线路
+        st = load_state()
+        route = self.live_route or str(st.get("route") or "") or str(st.get("best") or "")
+        ok_names = {r.get("name") for r in self._load_results() if r.get("ok")}
+        if route:
+            in_list = route in ok_names
+            add("route", in_list,
+                f"当前线路: {route[:44]}" + ("" if in_list else "  (不在可用节点表里, 建议重新测速)"),
+                warn=not in_list)
+        else:
+            add("route", False, "没有当前线路 (未选线)")
+
+        # 5. 经代理出网 (只在核心在跑时探; 复用 Google 探测, 2 次×6s)
+        if running:
+            try:
+                verdict = probe_google_via_proxy(MIXED_PORT, attempts=2, timeout=6.0)
+            except Exception as e:
+                verdict = PROBE_TIMEOUT
+                add("proxy", False, f"出网探测异常: {type(e).__name__}: {e}")
+            if verdict == PROBE_OK:
+                add("proxy", True, "经代理出网正常 (Google HTTP 204)")
+            elif verdict == PROBE_FAIL:
+                add("proxy", False, "经代理出网明确失败 (连接被重置/HTTP 异常)")
+            else:
+                add("proxy", False, "出网探测超时 (未确定; 线路可能慢, 不一定是断)")
+
+        # 6. 系统代理 (提示级)
+        try:
+            sp = get_system_proxy() or {}
+            on = bool(sp.get("enabled") and str(sp.get("server") or "").startswith("127.0.0.1"))
+        except Exception:
+            on = False
+        add("system_proxy", True,
+            "系统代理已挂到本机端口" if on else "系统代理未开启 (全局模式用户自行开关)",
+            warn=not on)
+
+        passed = sum(1 for c in checks if c["ok"])
+        warned = sum(1 for c in checks if c.get("warn"))
+        failed = [c for c in checks if not c["ok"]]
+        report = {
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "trigger": "auto" if auto else "manual",
+            "passed": passed, "warned": warned, "failed": len(failed),
+            "checks": checks,
+        }
+        try:
+            self._regression_path().write_text(
+                json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception:
+            pass
+        # 日志叙事: auto 时全绿只报一行; 有红逐条说
+        if failed:
+            self._log(f"!! 自动回归: {passed} 项通过, {len(failed)} 项异常:")
+            for c in failed:
+                self._log(f"   ✗ {c['name']}: {c['detail']}")
+        else:
+            tail = f", {warned} 项提示" if warned else ""
+            self._log(f"✓ 自动回归通过: {passed} 项检查全部正常{tail}")
+            if not auto:
+                for c in checks:
+                    self._log(f"   ✓ {c['name']}: {c['detail']}")
+        self._emit("status")
+        return report
+
     def tick(self) -> None:
         """前端定时 (几秒一次) 调: 需要时发起一次 Google 探测 (探测有 inflight 去重)。"""
         self.refresh_google()
@@ -737,6 +861,9 @@ class Backend:
                 self._emit("status")
                 self._emit("nodes")
                 self.kick_poll()
+                # 自动回归: 每轮测速/抓取完成后跑一遍完整回归 (列表/连接/前端展示)
+                if not cancel.is_set():
+                    self.run_regression(auto=True)
                 pending = self.test_pending_args
                 self.test_pending_args = None
                 if pending:

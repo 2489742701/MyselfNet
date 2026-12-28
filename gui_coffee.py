@@ -610,6 +610,16 @@ class SettingsDialog(BasePopupDialog):
         self.btn_edge.setStyleSheet(self.btn_shortcut.styleSheet())
         self.body_layout.addWidget(self.btn_edge)
 
+        # 手动回归: 立即跑一遍完整检查 (列表/快照/核心/线路/出网/系统代理),
+        # 结果走后端日志流 (这里点一下, "运行日志"框里就能看到逐项结论)
+        self.btn_regression = QPushButton("↻ 立即回归检查")
+        self.btn_regression.clicked.connect(self._run_regression)
+        self.btn_regression.setCursor(Qt.PointingHandCursor)
+        self.btn_regression.setFixedHeight(38)
+        self.btn_regression.setToolTip("检查节点列表能否刷出来、连接能否正常连、展示数据是否完整\n(每轮测速完成后也会自动跑一次)")
+        self.btn_regression.setStyleSheet(self.btn_shortcut.styleSheet())
+        self.body_layout.addWidget(self.btn_regression)
+
         # 软件内更新: 版本信息行 + 覆盖安装按钮 (数据来自 cmd_update_status, 不写死)
         row_upd = QFrame()
         row_upd.setStyleSheet(f"background: {t['bg_soft']}; border-radius: 12px;")
@@ -655,6 +665,18 @@ class SettingsDialog(BasePopupDialog):
         """点开关: 取后端说的当前状态取反, 交给 cmd_autostart (真正写计划任务/注册表)。"""
         cur = bool(self.backend.snapshot()["autostart"])
         self.backend.cmd_autostart(not cur)
+
+    def _run_regression(self):
+        """「立即回归检查」: 后台线程跑 run_regression(manual), 日志流自动显示结论。"""
+        self.btn_regression.setEnabled(False)
+        self.btn_regression.setText("⏳ 回归检查中…")
+
+        def done(_report):
+            self.btn_regression.setEnabled(True)
+            self.btn_regression.setText("↻ 立即回归检查")
+
+        threading.Thread(target=lambda: done(self.backend.run_regression()),
+                         daemon=True, name="ui-regression").start()
 
     def refresh(self, snap: dict, logs: list[str]):
         """用后端真实状态刷新: 自启开关状态 + 日志 + 信息行。"""
