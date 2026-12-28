@@ -829,6 +829,9 @@ class Backend:
                 self._log(f"✓ 切换线路: {name}")
             else:
                 self._log(f"✗ 切换线路失败: {name} (核心未运行或 API 拒绝)")
+                # 失败也要让用户看见: 走现成的 "msg" 事件 → 前端 toast,
+                # 不新增事件类型 (选线点击"没反应"比失败提示更迷惑)
+                self._emit("msg", "切换线路失败，请确认代理核心已启动后重试")
 
         def done():
             self.refresh_google()

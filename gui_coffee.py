@@ -537,14 +537,28 @@ class NodesDialog(BasePopupDialog):
         if rows:
             self.lbl_count.setText(f"共 {total} 个可用节点" + ("（已搜索）" if q else ""))
         else:
-            self.lbl_count.setText("暂无可用节点，请先点「拉取测速」")
+            # 区分两种空态: 真的没有节点 vs 有节点但都还没测速 (选不了是正常的,
+            # 不是"崩了" —— 提示用户测速后就能选)
+            searched = bool(q)
+            if searched:
+                self.lbl_count.setText("没有匹配的节点")
+            elif total:
+                self.lbl_count.setText(f"共 {total} 个节点尚未测速，点「拉取测速」后即可选择")
+            else:
+                self.lbl_count.setText("暂无可用节点，请先点「拉取测速」")
+        # 空态占位: 列表完全空时给一行提示, 免得弹窗里一片空白像"崩了"
+        if not rows:
+            ph = QLabel("⏳ 节点测速后显示在这里" if total else
+                        "没有节点，请回到主界面点「拉取测速」")
+            ph.setAlignment(Qt.AlignCenter)
+            ph.setStyleSheet(f"color: {t['text_sub']}; font-size: 12px; padding: 24px 0;")
+            self.list_layout.addWidget(ph)
         self.update_mode_buttons()
 
     def _pick(self, name: str):
         """点了某个节点行: 转发给后端手动选线, 并关掉弹窗 (参考稿行为)。"""
         self.backend.cmd_select_node(name)
         self.hide()
-
     def refresh_all(self):
         """打开弹窗时调: 模式按钮 + 节点列表都按最新后端状态重建。"""
         self.update_mode_buttons()
@@ -874,15 +888,6 @@ class CoffeeWindow(QWidget):
         self.btn_settings.setFixedSize(36, 36)
         self.btn_settings.setCursor(Qt.PointingHandCursor)
         self.btn_settings.clicked.connect(self.open_settings)
-        # 猫咪 logo 角标: 用 assets/windoworld.ico 的 36px 帧, 纯展示 (点击=关于/无操作)
-        self._icon = QIcon(icon_path()) if icon_path() else QIcon()
-        if not self._icon.isNull():
-            self.lbl_logo = QLabel()
-            self.lbl_logo.setFixedSize(36, 36)
-            self.lbl_logo.setPixmap(self._icon.pixmap(36, 36))
-            self.lbl_logo.setAlignment(Qt.AlignCenter)
-            self.lbl_logo.setToolTip("windoworld 代理管家")
-            top.addWidget(self.lbl_logo)
         self.lbl_google = QLabel("")
         self.lbl_google.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 10.5px;")
         self.lbl_google.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -974,14 +979,6 @@ class CoffeeWindow(QWidget):
         self.btn_mode.clicked.connect(self.open_nodes)
         ml = QHBoxLayout(self.btn_mode)
         ml.setContentsMargins(12, 0, 12, 0)
-        # 猫咪 logo 角标 (assets/windoworld.png): 品牌落位在底栏线路条, 纯展示
-        if not self._icon.isNull():
-            self.lbl_logo_bottom = QLabel()
-            self.lbl_logo_bottom.setFixedSize(26, 26)
-            self.lbl_logo_bottom.setPixmap(self._icon.pixmap(26, 26))
-            self.lbl_logo_bottom.setAlignment(Qt.AlignCenter)
-            ml.addWidget(self.lbl_logo_bottom)
-            ml.addSpacing(6)
         self.lbl_mode_name = QLabel("☕ 尚未选线")
         self.lbl_mode_ping = QLabel("—  ›")
         self.lbl_mode_ping.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 11px;")
