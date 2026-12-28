@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """本轮新增回归 (离屏 Qt + FakeCore):
   * Google 可达性三态显示: 可达 / 明确不可达 / 探测超时(未确定) —— 不再把超时/过期结果显示成"不可达"
   * 过期探测结果 (换线路之前发起的) 不能覆盖新线路的结论
@@ -18,7 +18,7 @@ import pytest
 import proxy_common as pc
 import proxy_test as pt
 pytest.importorskip("PySide6")
-import windoworld_gui as gui
+import gui_classic as gui
 from conftest import pump_until
 from test_gui_clicks import click_and_wait, logs, standard_network
 

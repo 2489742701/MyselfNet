@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """桌面版 vs CLI 版: 关键路径必须一致 (同一个后端 / 同一条选线规则 / 同一套挂载语义)。
 
 两边的差异只应在"外壳": CLI 是 console=True 的控制台程序, 桌面版是 console=False
@@ -15,7 +15,7 @@ import proxy_test as pt
 import smart_tools
 import windoworld_cli as cli
 pytest.importorskip("PySide6")   # 没有 Qt 的环境 (如 CI) 自动跳过 GUI 用例
-import windoworld_gui as gui
+import gui_classic as gui
 from conftest import pump_until
 
 

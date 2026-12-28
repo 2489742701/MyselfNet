@@ -64,7 +64,7 @@ def iso(tmp_path, monkeypatch):
 
     mods = [pc, pt]
     for name in ("smart_tools", "auto_tasks", "windoworld_cli", "windoworld_gui",
-                 "gui_backend", "gui_coffee"):
+                 "gui_classic", "gui_backend", "gui_coffee"):
         try:
             mods.append(__import__(name))
         except Exception:
@@ -77,8 +77,8 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setattr(pc, "_state_backup", {}, raising=False)
     monkeypatch.setattr(pc, "_log_sink", None, raising=False)
     try:
-        import windoworld_gui as gui
-        monkeypatch.delattr(gui.App, "_results_cache", raising=False)
+        import gui_classic
+        monkeypatch.delattr(gui_classic.App, "_results_cache", raising=False)
     except Exception:
         pass
     yield tmp_root
@@ -154,9 +154,13 @@ def no_modal(qapp, monkeypatch):
 
 @pytest.fixture()
 def app(iso, qapp, no_modal, monkeypatch):
-    """离屏实例化主窗口 (auto=False: 不触发启动自动化、自动抓取与定时器)。"""
-    import windoworld_gui as gui
-    a = gui.App(auto=False)
+    """离屏实例化旧版主窗口 (auto=False: 不触发启动自动化、自动抓取与定时器)。
+
+    旧前端已废弃迁至 gui_classic (windoworld_gui 现在只是薄入口); 这批用例
+    测的是历史行为兼容, 不测新前端 (新前端用例见 test_gui_coffee.py)。
+    """
+    import gui_classic
+    a = gui_classic.App(auto=False)
     # 离屏下也让窗口处于"已显示"状态: 否则子控件的 isVisible() 永远 False
     # (isHidden() 才是控件自身的显隐状态), 依赖 isVisible() 的按钮用例会误报。
     try:

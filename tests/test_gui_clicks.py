@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """前端点击切换测试 (离屏 Qt + FakeCore): 直接点真实按钮, 走真实 run_test。
 
 覆盖用户报障的每一条:
@@ -23,7 +23,7 @@ import proxy_common as pc
 import proxy_test as pt
 import smart_tools
 pytest.importorskip("PySide6")   # 没有 Qt 的环境 (如 CI) 自动跳过 GUI 用例
-import windoworld_gui as gui
+import gui_classic as gui
 from conftest import pump_until, wait_until
 
 

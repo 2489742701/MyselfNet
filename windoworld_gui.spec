@@ -49,8 +49,10 @@ a = Analysis(
         'proxy_common', 'proxy_test', 'proxy_on', 'proxy_off',
         'uri_to_clash', 'smart_tools', 'auto_tasks', 'fetch_nodes',
         'app_launcher', 'gui_presenter', 'gui_backend', 'gui_coffee', 'winreg',
+        'gui_classic',
         # gui_backend/gui_coffee 是 main() 里延迟 import 的新前端(默认界面)+无头后端,
-        # 静态分析看不到 → 必须显式列在 hiddenimports 里, 否则 frozen exe 里 import 失败
+        # gui_classic 是 --classic 延迟 import 的旧前端(废弃, 兼容逃生门)。
+        # 静态分析都看不到 → 必须显式列在 hiddenimports 里, 否则 frozen exe 里 import 失败
     ] + collect_submodules('yaml') + collect_submodules('requests'),
     hookspath=[],
     hooksconfig={},

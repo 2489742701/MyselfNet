@@ -24,7 +24,8 @@ import pytest
 import proxy_common as pc
 import smart_tools
 pytest.importorskip("PySide6")   # 没有 Qt 的环境 (如 CI) 自动跳过 GUI 用例
-import windoworld_gui as gui
+import gui_classic  # noqa: F401  (旧界面兼容用例)
+import windoworld_gui as gui   # 单实例锁在入口模块
 from conftest import pump_until
 
 ROOT = Path(__file__).resolve().parent.parent

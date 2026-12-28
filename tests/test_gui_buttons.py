@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """UI 版按钮行为矩阵: 每一个按钮『点了会发生什么、界面怎么反馈、状态怎么复位』。
 
 已有 test_gui_clicks.py 覆盖测速主流程; 这里补齐其余按钮, 重点盯三类事故:
@@ -21,7 +21,7 @@ import proxy_test as pt
 import smart_tools
 
 pytest.importorskip("PySide6")
-import windoworld_gui as gui
+import gui_classic as gui
 from PySide6.QtWidgets import QMessageBox, QPushButton
 from conftest import pump_until, wait_until
 from test_gui_clicks import click_and_wait, flipped_network, logs, standard_network
