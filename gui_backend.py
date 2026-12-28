@@ -304,7 +304,9 @@ class Backend:
             "busy": {"count": int(self.busy_ops), "active": self.busy_ops > 0,
                      "label": self.busy_label},
             "launching": bool(self._launching),
-            "node_count": len(pt.pick_speed_candidates(self._load_results(), 10 ** 6)),
+            # 可用节点数: 只数 ok 行。不能调 pick_speed_candidates(10**6) —— 那会对
+            # 全部结果按延迟排序 (可达数千节点), 每 3s 轮询一次就把界面拖卡了。
+            "node_count": sum(1 for r in self._load_results() if r.get("ok")),
         }
 
     def nodes(self, query: str = "", limit: int = 200) -> list[dict]:
@@ -825,44 +827,50 @@ class Backend:
 
     # ------------------------------------------------------------ 命令: 浏览器 / 设置 / 自定义线路
     def cmd_launch_browser(self, url: str | None = None) -> None:
-        """打开系统浏览器 (Edge/Chrome) 走代理 —— 与 CLI `app launch` 同一套 smart_tools.launch_app。
-
-        防连点: 同一时刻只允许一路启动 (否则关闭+重开的互相打断会重复拉起 / 反复弹 CMD)。
-        """
-        if self._launching:
-            self._log("浏览器正在启动中, 请稍候…")
-            return
         apps = smart_tools.load_apps()
         app = next((a for a in apps if a.get("browser")), None)
         if not app:
             self._emit("msg", "未找到 Edge/Chrome")
             return
         target = (url or app.get("home") or "https://www.google.com").strip()
+        self._guarded_launch(app, target, "backend-launch-browser", "浏览器")
+
+    def _guarded_launch(self, app: dict, target: str | None, tag: str, kind: str) -> None:
+        """启动浏览器/软件盒程序的共用骨架 (原 cmd_launch_browser / cmd_launch_app 合并)。
+
+        防连点: 同一时刻只允许一路启动 (_launching), 否则关闭+重开的互相打断会
+        重复拉起 / 反复弹 CMD。启动期置忙碌计数, 状态胶囊显示「正在打开 XX…」;
+        失败弹 toast (msg 事件) 而不是只进日志。
+        """
+        if self._launching:
+            self._log(f"{kind}正在启动中, 请稍候…")
+            return
         self._launching = True
+        self._busy(+1, f"正在打开 {app.get('name') or kind}…")
         self._emit("status")
 
         def work():
             # 不能用轮询缓存判断核心状态 (刚启动后的几秒内缓存还是 False)
             if not (self.core_running or core_running()):
-                self._emit("msg", "请先点「开始加速」，再启动浏览器")
+                self._emit("msg", f"请先点「开始加速」，再启动{kind}")
                 return
             smart_tools.launch_app(app, MIXED_PORT, target)
-            mode = "独立配置" if app.get("isolated") else "系统原配置"
+            mode = ("独立配置" if app.get("isolated") else "系统原配置"
+                    if app.get("browser") else "代理环境变量")
             self._log(f"✓ 启动 {app['name']} ({mode}, 走代理)")
 
         def done():
             self._launching = False
+            self._busy(-1)
             self._emit("status")
 
-        # 启动失败要弹 toast (msg 事件) 而不是只进日志 → 单独写收尾,
-        # 不用 _run_async 的 on_error 日志模板
         def work_guarded():
             try:
                 work()
             except Exception as e:
                 self._emit("msg", str(e))
 
-        self._run_async("", work_guarded, "backend-launch-browser", done=done)
+        self._run_async("", work_guarded, tag, done=done)
 
     def cmd_autostart(self, on: bool) -> None:
         """开/关开机自启 (app_launcher.apply_actions(autostart=...))。"""
@@ -942,12 +950,21 @@ class Backend:
 
     # ------------------------------------------------------------ 命令: 软件盒子 (apps.json 管理 + 走代理启动)
     def cmd_apps(self) -> list[dict]:
-        """软件盒子列表 (smart_tools.load_apps: 默认 Edge/Chrome + 用户自己加的)。"""
+        """软件盒子列表 (默认 Edge/Chrome + 用户自己加的), 带真实图标 (icon_b64)。"""
         try:
-            return smart_tools.load_apps()
+            apps = smart_tools.load_apps()
         except Exception as e:
             self._log(f"!! 读取软件列表失败: {type(e).__name__}: {e}")
             return []
+        out = []
+        for a in apps:
+            a = dict(a)
+            try:
+                a["icon_b64"] = smart_tools.exe_icon_b64(a.get("exe", ""))
+            except Exception:
+                a["icon_b64"] = None
+            out.append(a)
+        return out
 
     def cmd_add_app(self, name: str, exe: str) -> bool:
         """往软件盒子添加一个程序 (浏览器给 browser=True, 走代理启动)。"""
@@ -981,36 +998,12 @@ class Backend:
 
     def cmd_launch_app(self, exe: str) -> None:
         """从软件盒子启动指定程序 (走代理; 与 cmd_launch_browser 同一套防连点)。"""
-        if self._launching:
-            self._log("正在启动软件, 请稍候…")
-            return
         app = next((a for a in self.cmd_apps() if a.get("exe", "").lower() == str(exe).lower()),
                    None)
         if not app:
             self._emit("msg", "软件不存在, 请刷新软件盒子")
             return
-        self._launching = True
-        self._emit("status")
-
-        def work():
-            if not (self.core_running or core_running()):
-                self._emit("msg", "请先点「开始加速」，再启动软件")
-                return
-            smart_tools.launch_app(app, MIXED_PORT, app.get("home") or None)
-            mode = "独立配置" if app.get("isolated") else "系统原配置" if app.get("browser") else "代理环境变量"
-            self._log(f"✓ 启动 {app['name']} ({mode}, 走代理)")
-
-        def done():
-            self._launching = False
-            self._emit("status")
-
-        def work_guarded():
-            try:
-                work()
-            except Exception as e:
-                self._emit("msg", str(e))
-
-        self._run_async("", work_guarded, "backend-launch-app", done=done)
+        self._guarded_launch(app, app.get("home") or None, "backend-launch-app", "软件")
 
     # ------------------------------------------------------------ 启动自动化 (数据过期自动抓+测速+启动核心)
     def startup(self) -> None:

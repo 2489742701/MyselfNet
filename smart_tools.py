@@ -157,6 +157,102 @@ def remove_app(exe: str) -> None:
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+# ---------------------------------------------------------------- 真实图标提取
+_ICON_CACHE: dict[str, str | None] = {}      # exe 路径 → PNG base64 (None=取不到)
+
+
+def exe_icon_b64(exe: str) -> str | None:
+    """提取 exe 的真实图标, 返回 48x48 PNG 的 base64 (取不到返回 None)。
+
+    用 Win32 SHGetFileInfoW 拿 HICON → GetDIBits 转 RGBA → Pillow 转 PNG。
+    结果按 exe 路径缓存 (进程内), 避免每次刷新列表都重取。
+    非 Windows / 无 Pillow / 提取失败一律返回 None, 前端回退到 emoji。
+    """
+    if os.name != "nt" or not exe:
+        return None
+    exe = str(Path(exe))
+    if exe in _ICON_CACHE:
+        return _ICON_CACHE[exe]
+    b64: str | None = None
+    try:
+        import base64
+        import ctypes
+        from PIL import Image  # Pillow: 项目打包环境自带
+        import io
+
+        class SHFILEINFOW(ctypes.Structure):
+            _fields_ = [("hIcon", ctypes.c_void_p), ("iIcon", ctypes.c_int),
+                        ("dwAttributes", ctypes.c_uint32),
+                        ("szDisplayName", ctypes.c_wchar * 260),
+                        ("szTypeName", ctypes.c_wchar * 80)]
+
+        SHGFI_ICON = 0x000000100
+        SHGFI_LARGEICON = 0x000000000
+        shinfo = SHFILEINFOW()
+
+        ok = ctypes.windll.shell32.SHGetFileInfoW(
+            str(exe), 0, ctypes.byref(shinfo),
+            ctypes.sizeof(shinfo), SHGFI_ICON | SHGFI_LARGEICON)
+        if ok and shinfo.hIcon:
+            hdc = ctypes.windll.user32.GetDC(None)
+            try:
+                # 48x48 帧足够 UI 显示; GetIconInfo→位图→DIB 像素
+                class ICONINFO(ctypes.Structure):
+                    _fields_ = [("fIcon", ctypes.c_int), ("xHotspot", ctypes.c_uint32),
+                                ("yHotspot", ctypes.c_uint32), ("hbmMask", ctypes.c_void_p),
+                                ("hbmColor", ctypes.c_void_p)]
+                ii = ICONINFO()
+                if ctypes.windll.user32.GetIconInfo(shinfo.hIcon, ctypes.byref(ii)):
+                    bmp = ii.hbmColor or ii.hbmMask
+                    class BITMAP(ctypes.Structure):
+                        _fields_ = [("bmType", ctypes.c_int), ("bmWidth", ctypes.c_int),
+                                    ("bmHeight", ctypes.c_int), ("bmWidthBytes", ctypes.c_int),
+                                    ("bmPlanes", ctypes.c_uint16), ("bmBitsPixel", ctypes.c_uint16),
+                                    ("bmBits", ctypes.c_void_p)]
+                    bm = BITMAP()
+                    if ctypes.windll.gdi32.GetObjectW(bmp, ctypes.sizeof(bm), ctypes.byref(bm)) \
+                            and bm.bmWidth > 0:
+                        w, h = bm.bmWidth, bm.bmHeight
+                        class BITMAPINFOHEADER(ctypes.Structure):
+                            _fields_ = [("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int),
+                                        ("biHeight", ctypes.c_int), ("biPlanes", ctypes.c_uint16),
+                                        ("biBitCount", ctypes.c_uint16), ("biCompression", ctypes.c_uint32),
+                                        ("biSizeImage", ctypes.c_uint32), ("biXPelsPerMeter", ctypes.c_int),
+                                        ("biYPelsPerMeter", ctypes.c_int),
+                                        ("biClrUsed", ctypes.c_uint32), ("biClrImportant", ctypes.c_uint32)]
+                        bi = BITMAPINFOHEADER()
+                        bi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+                        bi.biWidth = w
+                        bi.biHeight = -h          # 负数 = 自顶向下行序
+                        bi.biPlanes = 1
+                        bi.biBitCount = 32
+                        bi.biCompression = 0      # BI_RGB
+                        buf = ctypes.create_string_buffer(w * h * 4)
+                        class BITMAPINFO(ctypes.Structure):
+                            _fields_ = [("bmiHeader", BITMAPINFOHEADER),
+                                        ("bmiColors", ctypes.c_uint32 * 1)]
+                        bmi = BITMAPINFO()
+                        bmi.bmiHeader = bi
+                        got = ctypes.windll.gdi32.GetDIBits(
+                            hdc, bmp, 0, h, buf, ctypes.byref(bmi), 0)  # DIB_RGB_COLORS=0
+                        if got:
+                            img = Image.frombuffer("RGBA", (w, h), buf.raw, "raw", "BGRA", 0, 1)
+                            out = io.BytesIO()
+                            img.save(out, "PNG")
+                            b64 = base64.b64encode(out.getvalue()).decode("ascii")
+                    if ii.hbmColor:
+                        ctypes.windll.gdi32.DeleteObject(ii.hbmColor)
+                    if ii.hbmMask:
+                        ctypes.windll.gdi32.DeleteObject(ii.hbmMask)
+            finally:
+                ctypes.windll.user32.ReleaseDC(None, hdc)
+            ctypes.windll.user32.DestroyIcon(shinfo.hIcon)
+    except Exception:
+        b64 = None
+    _ICON_CACHE[exe] = b64
+    return b64
+
+
 def _proc_running(exe: str) -> bool:
     name = Path(exe).name.lower()
     # CREATE_NO_WINDOW 必须加: GUI 版 (windoworld.exe, console=False) 调这里时,

@@ -10,6 +10,9 @@
 """
 from __future__ import annotations
 
+import base64
+import threading
+
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -667,7 +670,9 @@ class AppsDialog(BasePopupDialog):
         apps = self.backend.cmd_apps()
         for a in apps:
             exe = str(a.get("exe") or "")
-            btn = QPushButton(f"🚀 {a.get('name') or Path(exe).stem}")
+            btn = QPushButton(a.get("name") or Path(exe).stem)
+            btn.setIcon(self._app_icon(a.get("icon_b64")))
+            btn.setIconSize(QSize(22, 22))
             btn.setFixedHeight(self.ROW_H)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setToolTip(exe)
@@ -681,8 +686,29 @@ class AppsDialog(BasePopupDialog):
             empty.setAlignment(Qt.AlignCenter)
             self.list_layout.addWidget(empty)
 
+    @staticmethod
+    def _app_icon(b64: str | None) -> QIcon:
+        """base64 PNG → QIcon (后端取不到图标时返回空 QIcon, 按钮就只有文字)。"""
+        if not b64:
+            return QIcon()
+        try:
+            from PySide6.QtGui import QPixmap
+            pm = QPixmap()
+            pm.loadFromData(base64.b64decode(b64))
+            return QIcon(pm) if not pm.isNull() else QIcon()
+        except Exception:
+            return QIcon()
+
     def _launch(self, exe: str):
-        """点某行 → 后端走代理启动该软件 (防连点/前置检查都在后端)。"""
+        """点某行 → 后端走代理启动该软件 (防连点/前置检查都在后端)。
+
+        立刻给「正在打开…」反馈: 启动浏览器可能要先关旧实例 (最长 8s+),
+        不提示用户会以为点了没反应。真正完成的提示由后端 busy/日志驱动。
+        """
+        btn = self._app_rows.get(exe)
+        name = btn.text() if btn else Path(exe).stem
+        if self.window is not None and hasattr(self.window, "show_toast"):
+            self.window.show_toast(f"正在打开 {name}…", 4000)
         self.backend.cmd_launch_app(exe)
 
     def _add_app(self):
@@ -743,6 +769,11 @@ class CoffeeWindow(QWidget):
         if auto:
             # 启动自动化 (抓取/测速/启动核心/定时任务) 由后端跑, 前端不等它
             QTimer.singleShot(600, self.backend.startup)
+
+        # 预热软件盒子: 后台线程跑一次 cmd_apps() —— 首次图标提取 (SHGetFileInfo)
+        # 有磁盘开销, 预热后 open_apps 就是纯内存, 打开二级菜单不再卡。
+        threading.Thread(target=self.backend.cmd_apps, daemon=True,
+                         name="prewarm-apps").start()
 
     # ------------------------------------------------------------ 构建界面
     def _build_ui(self):
@@ -979,7 +1010,10 @@ class CoffeeWindow(QWidget):
                 return "● 自动测速中…"
             return f"● 测速中 {int(test['progress'])}%"
         if busy["active"]:
+            # _guarded_launch 启动软件/浏览器时会置忙碌文案「正在打开 XX…」
             return f"● {busy['label'] or '处理中…'}"
+        if snap.get("launching"):
+            return "● 正在打开软件…"
         if snap["speed"]["pending"]:
             return "● 下载测速中…"
         return "● 加速中" if snap["core"]["running"] else "● 未加速"
