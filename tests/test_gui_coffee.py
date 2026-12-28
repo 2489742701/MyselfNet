@@ -121,6 +121,50 @@ def test_contract_html_reference_uses_same_contract():
         assert k in html
 
 
+# ---------------------------------------------------------------- 实时网速 / 下载测速进度
+def test_fmt_speed_human_units():
+    """bytes/s → 人话: KB/s 进位到 MB/s (参考稿 fmtSpeed 同口径)。"""
+    f = gui_coffee.CoffeeWindow._fmt_speed
+    assert f(0) == "0 KB/s" and f(None) == "0 KB/s"
+    assert f(10 * 1024) == "10 KB/s"
+    assert f(2.5 * 1024 * 1024) == "2.5 MB/s"
+
+
+def test_traffic_row_only_visible_when_core_running(win, qapp):
+    """实时网速: 核心不在线=隐藏; 在线=显示 ↓/↑ 采样值 (来自 snapshot.traffic)。"""
+    bc = win.backend
+    bc.core_running = False
+    win._render()
+    assert win.lbl_traffic_down.isHidden() and win.lbl_traffic_up.isHidden()
+    bc.core_running = True
+    bc.traffic_last = {"up": 20 * 1024, "down": 3.5 * 1024 * 1024}
+    win._render()
+    assert not win.lbl_traffic_down.isHidden()
+    assert win.lbl_traffic_down.text() == "↓ 3.5 MB/s"
+    assert win.lbl_traffic_up.text() == "↑ 20 KB/s"
+
+
+def test_speed_progress_bar_follows_snapshot(win, qapp, monkeypatch):
+    """下载测速进度条: 无任务=隐藏; 有字节进度按 bytes/max; 只有个数进度按 idx/total。"""
+    bc = win.backend
+    bc.core_running = True
+    win._render()
+    assert win.speed_prog.isHidden()
+    monkeypatch.setattr(pt, "speed_running", lambda: True)   # snapshot 的 speed.pending
+    win._render()
+    assert win.speed_prog.isHidden()                         # 有任务但还没有进度样本
+    bc.speed_progress = {"bytes": 512 * 1024, "max": 1024 * 1024, "name": "节点2",
+                         "idx": 1, "total": 3}
+    win._render()
+    assert not win.speed_prog.isHidden() and win.speed_prog.value() == 50
+    bc.speed_progress = {"bytes": 0, "max": 0, "name": "节点3", "idx": 2, "total": 3}
+    win._render()
+    assert win.speed_prog.value() == 66          # 2/3 → 66%
+    monkeypatch.setattr(pt, "speed_running", lambda: False)
+    win._render()
+    assert win.speed_prog.isHidden()
+
+
 # ---------------------------------------------------------------- 状态 / 文案
 def test_status_pill_and_button_states_follow_snapshot(win, qapp):
     bc = win.backend

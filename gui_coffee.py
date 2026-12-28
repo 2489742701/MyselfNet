@@ -866,6 +866,24 @@ class CoffeeWindow(QWidget):
 
         layout.addSpacing(10)
 
+        # 实时网速行 (参考稿 traffic-row): 核心在线才显示; ↓ 下行=绿 / ↑ 上行=橘
+        traffic = QHBoxLayout()
+        traffic.setSpacing(12)
+        self.lbl_traffic_down = QLabel("↓ 0 KB/s")
+        self.lbl_traffic_up = QLabel("↑ 0 KB/s")
+        tsub = f"font-size: 11px; font-weight: 700;"
+        self.lbl_traffic_down.setStyleSheet(f"color: {self.theme['accent_on']}; {tsub}")
+        self.lbl_traffic_up.setStyleSheet(f"color: {self.theme['accent_warn']}; {tsub}")
+        traffic.addStretch(1)
+        traffic.addWidget(self.lbl_traffic_down)
+        traffic.addWidget(self.lbl_traffic_up)
+        traffic.addStretch(1)
+        self.lbl_traffic_down.hide()
+        self.lbl_traffic_up.hide()
+        layout.addLayout(traffic)
+
+        layout.addSpacing(6)
+
         # 软件盒行: 一键打开软件盒子 (添加/启动走代理的软件)
         self.btn_apps = QPushButton("📦 软件盒子")
         self.btn_apps.setFixedHeight(40)
@@ -891,6 +909,17 @@ class CoffeeWindow(QWidget):
         ml.addStretch(1)
         ml.addWidget(self.lbl_mode_ping)
         layout.addWidget(self.btn_mode)
+
+        # 下载测速进度条 (参考稿 speed-bar): 后台逐节点下载测速时显示节点内字节进度
+        self.speed_prog = QProgressBar()
+        self.speed_prog.setRange(0, 100)
+        self.speed_prog.setTextVisible(False)
+        self.speed_prog.setFixedHeight(4)
+        self.speed_prog.setFixedWidth(180)
+        self.speed_prog.setStyleSheet(self.prog.styleSheet())
+        self.speed_prog.hide()
+        layout.addSpacing(6)
+        layout.addWidget(self.speed_prog, alignment=Qt.AlignHCenter)
 
         # 轻提示 (参考稿 mini-toast)
         self.lbl_toast = QLabel(self.card)
@@ -994,6 +1023,16 @@ class CoffeeWindow(QWidget):
         """toast 定时到点 → 隐藏。"""
         self.lbl_toast.hide()
 
+    @staticmethod
+    def _fmt_speed(bps) -> str:
+        """bytes/s → 人话 (参考稿 fmtSpeed): <1MB 用 KB/s, 否则 MB/s (1 位小数)。"""
+        bps = int(bps or 0)
+        if bps <= 0:
+            return "0 KB/s"
+        if bps < 1024 * 1024:
+            return f"{bps // 1024} KB/s"
+        return f"{bps / 1024 / 1024:.1f} MB/s"
+
     # ------------------------------------------------------------ 状态渲染 (只读 snapshot)
     def _status_text(self, snap: dict) -> str:
         """状态胶囊文案, 优先级: 测速中 > 其它忙碌 > 后台下载测速 > 加速中/未加速。
@@ -1091,6 +1130,31 @@ class CoffeeWindow(QWidget):
             self.prog.show()
         else:
             self.prog.hide()
+
+        # ---- 实时网速 (参考稿 renderTraffic): 只在核心在线时显示, 数据是轮询线程 2s 采样
+        traffic = snap.get("traffic") or {}
+        for w in (self.lbl_traffic_down, self.lbl_traffic_up):
+            w.setVisible(running)
+        if running:
+            self.lbl_traffic_down.setText("↓ " + self._fmt_speed(traffic.get("down")))
+            self.lbl_traffic_up.setText("↑ " + self._fmt_speed(traffic.get("up")))
+
+        # ---- 下载测速进度条 (参考稿 speed-bar): 有节点内字节进度或节点计数才显示
+        sp = snap["speed"]
+        p = sp.get("progress") or {}
+        p_max, p_total = int(p.get("max") or 0), int(p.get("total") or 0)
+        active = bool(sp["pending"]) and (p_max > 0 or int(p.get("idx") or 0) > 0)
+        if active:
+            if p_max > 0:
+                frac = int(p.get("bytes") or 0) / p_max
+            elif p_total > 0:
+                frac = int(p.get("idx") or 0) / p_total
+            else:
+                frac = 0.0
+            self.speed_prog.setValue(int(min(100.0, max(0.0, frac * 100.0))))
+            self.speed_prog.show()
+        else:
+            self.speed_prog.hide()
 
         # ---- 底部: 当前线路 + 延迟 (真实来自 state/结果)
         route = core.get("route") or ""
