@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>咖啡豆加速 - 轻量代理工具 (契约版, 无 mock 数据)</title>
+  <link rel="icon" type="image/png" href="../../assets/windoworld.png"
+        onerror="this.remove()">
 <style>
     /* =========================================
        主题变量区：后端自定义主题只需覆盖这里
@@ -84,6 +86,16 @@
       justify-content: center;
       cursor: pointer;
       transition: all 0.2s ease;
+    }
+
+    /* 猫咪 logo 角标 (assets/windoworld.png, 打包时由 WebView 桥按需内嵌/替换) */
+    .logo-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      object-fit: cover;
+      background: var(--bg-soft);
+      flex: none;
     }
 
     .icon-btn:hover {
@@ -519,6 +531,8 @@
   <!-- 咖啡豆主卡片 —— 只做显示; 所有数据来自 window.WINDOWORLD_CONTRACT (契约见 docs/frontend_contract.md) -->
   <div class="app-widget" id="appWidget">
     <div class="top-bar">
+      <img class="logo-badge" src="../../assets/windoworld.png" alt="logo"
+           onerror="this.style.display='none'" title="windoworld 代理管家">
       <button class="icon-btn" id="openSettingsBtn" title="设置与运行日志" aria-label="设置与运行日志">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"></circle>

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_backend import Backend
+from app_launcher import icon_path
 
 # ---------------------------------------------------------------- 主题 (与参考稿一致)
 DEFAULT_THEME = {
@@ -721,6 +722,9 @@ class CoffeeWindow(QWidget):
         self.setWindowFlags(Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFixedSize(348, 348)          # 留出阴影边距, 内部卡片 316x316
+        # 任务栏/Alt-Tab 小图标 (无边框窗口不会自动继承 app icon 之外的画面, 仍需显式设置)
+        if icon_path():
+            self.setWindowIcon(QIcon(icon_path()))
 
         self._bridge = _Bridge()
         self._build_ui()
@@ -767,6 +771,15 @@ class CoffeeWindow(QWidget):
         self.btn_settings.setFixedSize(36, 36)
         self.btn_settings.setCursor(Qt.PointingHandCursor)
         self.btn_settings.clicked.connect(self.open_settings)
+        # 猫咪 logo 角标: 用 assets/windoworld.ico 的 36px 帧, 纯展示 (点击=关于/无操作)
+        self._icon = QIcon(icon_path()) if icon_path() else QIcon()
+        if not self._icon.isNull():
+            self.lbl_logo = QLabel()
+            self.lbl_logo.setFixedSize(36, 36)
+            self.lbl_logo.setPixmap(self._icon.pixmap(36, 36))
+            self.lbl_logo.setAlignment(Qt.AlignCenter)
+            self.lbl_logo.setToolTip("windoworld 代理管家")
+            top.addWidget(self.lbl_logo)
         self.lbl_google = QLabel("")
         self.lbl_google.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 10.5px;")
         self.lbl_google.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
