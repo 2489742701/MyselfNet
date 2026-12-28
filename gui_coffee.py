@@ -944,7 +944,7 @@ class CoffeeWindow(QWidget):
             f"QProgressBar {{ background: {self.theme['bg_soft']}; border: none; border-radius: 2px; }}"
             f"QProgressBar::chunk {{ background: {self.theme['primary']}; border-radius: 2px; }}")
         self.prog.hide()
-        layout.addSpacing(6)
+        layout.addSpacing(16)
         layout.addWidget(self.prog, alignment=Qt.AlignHCenter)
         layout.addStretch(1)
 
@@ -1017,7 +1017,7 @@ class CoffeeWindow(QWidget):
         self.speed_prog.setFixedWidth(180)
         self.speed_prog.setStyleSheet(self.prog.styleSheet())
         self.speed_prog.hide()
-        layout.addSpacing(6)
+        layout.addSpacing(12)
         layout.addWidget(self.speed_prog, alignment=Qt.AlignHCenter)
 
         # 轻提示 (参考稿 mini-toast)
