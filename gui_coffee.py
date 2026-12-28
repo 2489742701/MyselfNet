@@ -13,7 +13,7 @@ from __future__ import annotations
 import base64
 import threading
 
-from PySide6.QtCore import QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import Property, QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QInputDialog, QLabel,
@@ -200,7 +200,10 @@ class PowerButton(QPushButton):
         self.pulse = val
         self.update()
 
-    pulseValue = property(getPulseValue, setPulseValue)
+    # 注意: 必须用 PySide6 的 Property (不是 Python 内置 property) 声明为 Qt 属性,
+    # 否则 QPropertyAnimation(b"pulseValue") 找不到该属性, 呼吸光环动画不生效
+    # (stderr 会刷 "trying to animate a non-existing property pulseValue")。
+    pulseValue = Property(float, getPulseValue, setPulseValue)
 
     def set_state(self, running: bool, label: str, busy: bool = False):
         """按后端真实状态设置外观: running=核心在跑(绿色+呼吸光环), busy=忙碌(灰色禁用态)。
