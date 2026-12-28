@@ -34,8 +34,13 @@ def test_update_available_compares_installed_vs_running(iso, monkeypatch, tmp_pa
 
 
 # ---------------------------------------------------------------- _install_from (覆盖安装核心)
-def test_install_from_copies_build_and_keeps_user_data(iso, monkeypatch):
-    """覆盖安装: 拷构建文件; output/runtime 已存在时绝不覆盖 (用户数据)。"""
+def test_install_from_copies_build_and_keeps_user_data(iso, monkeypatch, tmp_path):
+    """覆盖安装: 拷构建文件; output/runtime 已存在时绝不覆盖 (用户数据)。
+
+    install_dir 必须重定向到 tmp —— 真实安装目录是用户的程序, 测试绝不能碰
+    (早期版本这用例直接写真实安装目录, 把 exe/state.json 都污染了)。
+    """
+    monkeypatch.setattr(app_launcher, "install_dir", lambda: tmp_path / "inst")
     src = iso / "build_new"
     (src / "_internal").mkdir(parents=True)
     (src / "windoworld.exe").write_bytes(b"new-exe")
@@ -43,8 +48,9 @@ def test_install_from_copies_build_and_keeps_user_data(iso, monkeypatch):
     dst = app_launcher.install_dir()
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "windoworld.exe").write_bytes(b"old-exe")
-    (dst / "output" / "nodes.txt").parent.mkdir(parents=True, exist_ok=True)
+    (dst / "output").mkdir(exist_ok=True)
     (dst / "output" / "nodes.txt").write_text("user-data", encoding="utf-8")
+    (dst / "runtime").mkdir(exist_ok=True)
     (dst / "runtime" / "state.json").write_text("{}", encoding="utf-8")
     # 新构建里也带了 output/runtime (打包目录常见的空目录) → 必须被跳过
     (src / "output").mkdir()
