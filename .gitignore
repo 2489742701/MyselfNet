@@ -1,4 +1,4 @@
-﻿__pycache__/
+__pycache__/
 *.pyc
 .venv/
 venv/
@@ -41,6 +41,8 @@ android/app/jniLibs/
 /_shot_now.png
 /shot_*.png
 /build_*.log
+# 打包时 spec 写出的版本号 (内容来自 app_launcher.APP_VERSION, 不入库)
+/version.txt
 /.audit_snapshot/
 /.security/
 .bt/

@@ -120,13 +120,25 @@ def installed_version() -> str:
 
 
 def running_version() -> str:
-    """当前运行中的版本号 (frozen 读运行目录的 version.txt; 源码运行 = APP_VERSION)。"""
+    """当前运行中的版本号 (frozen 读运行目录的 version.txt; 源码运行 = APP_VERSION)。
+
+    onedir 布局里 datas (含 version.txt) 落在 _internal\ 下, exe 旁边没有 ——
+    所以先找 exe 同级, 找不到再找 PyInstaller 解包根 (sys._MEIPASS)。
+    两处都读不到才回退 APP_VERSION (旧版构建没写 version.txt 时显示不受影响,
+    因为 APP_VERSION 就是构建时的版本)。
+    """
     if not is_frozen():
         return APP_VERSION
-    try:
-        return (app_root() / VERSION_FILE).read_text(encoding="utf-8").strip()
-    except OSError:
-        return APP_VERSION
+    for root in (app_root(),
+                 getattr(sys, "_MEIPASS", None) and Path(sys._MEIPASS)):
+        if root:
+            try:
+                v = (Path(root) / VERSION_FILE).read_text(encoding="utf-8").strip()
+                if v:
+                    return v
+            except OSError:
+                pass
+    return APP_VERSION
 
 
 def _version_tuple(v: str) -> tuple:

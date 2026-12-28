@@ -961,6 +961,8 @@ class CoffeeWindow(QWidget):
         busy = snap["busy"]
         if test["running"]:
             if test["auto"]:
+                # 启动自动化里的首次/每日长测速也走 auto=True: 胶囊写清是自动任务,
+                # 免得用户以为程序卡死 (首次全量测速最长约 15 分钟)
                 return "● 自动测速中…"
             return f"● 测速中 {int(test['progress'])}%"
         if busy["active"]:
