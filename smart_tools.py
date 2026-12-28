@@ -154,10 +154,16 @@ def remove_app(exe: str) -> None:
     save_apps(apps)
 
 
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _proc_running(exe: str) -> bool:
     name = Path(exe).name.lower()
+    # CREATE_NO_WINDOW 必须加: GUI 版 (windoworld.exe, console=False) 调这里时,
+    # 没有 flag 的 subprocess 会弹一个 CMD 黑框 —— close_running_browser 每
+    # 0.4s 轮询一次 tasklist, 用户看到的就是"反复跳 CMD"。
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}"],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
     return name in (out.stdout or "").lower()
 
 
@@ -171,7 +177,8 @@ def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
     if not _proc_running(exe):
         return True
     try:
-        subprocess.run(["taskkill", "/IM", name], capture_output=True)
+        subprocess.run(["taskkill", "/IM", name], capture_output=True,
+                       creationflags=CREATE_NO_WINDOW)
     except Exception:
         pass
     deadline = time.time() + timeout
@@ -180,7 +187,8 @@ def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
             return True
         time.sleep(0.4)
     try:
-        subprocess.run(["taskkill", "/IM", name, "/F"], capture_output=True)
+        subprocess.run(["taskkill", "/IM", name, "/F"], capture_output=True,
+                       creationflags=CREATE_NO_WINDOW)
         time.sleep(1.0)
     except Exception:
         pass

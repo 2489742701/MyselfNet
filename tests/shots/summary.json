@@ -1,0 +1,67 @@
+{
+  "after_first_speedtest": {
+    "lbl_core": "● 核心运行中",
+    "lbl_route": "当前线路: 节点1 [H/G]",
+    "lbl_google": "✓ Google 可达",
+    "lbl_stats": "谷歌 300ms  ·  GitHub 400ms  ·  2097.152 Mbps  ·  测于 2026-12-27 22:59:27  ·  谷歌通 3  GitHub通 2  双通 2/3",
+    "btn_test": "⚡ 测速选最优",
+    "rows": [
+      [
+        "300 ms",
+        "谷歌+GitHub",
+        "2097.15 Mbps",
+        "★ 节点1"
+      ],
+      [
+        "500 ms",
+        "谷歌+GitHub",
+        "524.29 Mbps",
+        "节点2"
+      ],
+      [
+        "150 ms",
+        "谷歌",
+        "—",
+        "节点0"
+      ]
+    ],
+    "log_tail": "         G 300ms  H 400ms  速度 2097.152 Mbps\n  ✓ [H/G ] 节点2                                    G 500ms  H 600ms  速度 524.288 Mbps\n  ✗ [G   ] 节点0                                    G 150ms  H -ms  速度 0.0 Mbps  (数据量不足)\n测速组已复原: SPEEDTEST → 节点2\n== 最优线路: 节点1  标签 H/G  G 300ms  H 400ms  速度 2097.152 Mbps ==\n✓ 已切换到最优线路: 节点1\n已保存: C:\\Users\\li\\Downloads\\freevpn计划\\tests\\shots\\_run\\runtime\\best.json / C:\\Users\\li\\Downloads\\freevpn计划\\tests\\shots\\_run\\runtime\\speedtest_results.json / C:\\Users\\li\\Downloads\\freevpn计划\\tests\\shots\\_run\\runtime\\site_tags.json\n✓ 测速完成: 最优 节点1  谷歌通 3  GitHub通 2  双通 2\n✓ 当前线路已自动切到最优: 节点1",
+    "ok": true
+  },
+  "after_retest_flipped_network": {
+    "lbl_core": "● 核心运行中",
+    "lbl_route": "当前线路: 节点2 [H/G]",
+    "lbl_google": "✓ Google 可达",
+    "lbl_stats": "谷歌 450ms  ·  GitHub 500ms  ·  1048.576 Mbps  ·  测于 2026-12-27 22:59:27  ·  谷歌通 3  GitHub通 1  双通 1/3",
+    "btn_test": "⚡ 测速选最优",
+    "rows": [
+      [
+        "450 ms",
+        "谷歌+GitHub",
+        "1048.58 Mbps",
+        "★ 节点2"
+      ],
+      [
+        "300 ms",
+        "谷歌",
+        "2097.15 Mbps",
+        "节点1"
+      ],
+      [
+        "150 ms",
+        "谷歌",
+        "—",
+        "节点0"
+      ]
+    ],
+    "log_tail": " H 500ms  速度 1048.576 Mbps\n  ✗ [G   ] 节点0                                    G 150ms  H -ms  速度 0.0 Mbps  (数据量不足)\n  ✓ [G   ] 节点1                                    G 300ms  H -ms  速度 2097.152 Mbps\n测速组已复原: SPEEDTEST → 节点1\n== 最优线路: 节点2  标签 H/G  G 450ms  H 500ms  速度 1048.576 Mbps ==\n✓ 已切换到最优线路: 节点2\n已保存: C:\\Users\\li\\Downloads\\freevpn计划\\tests\\shots\\_run\\runtime\\best.json / C:\\Users\\li\\Downloads\\freevpn计划\\tests\\shots\\_run\\runtime\\speedtest_results.json / C:\\Users\\li\\Downloads\\freevpn计划\\tests\\shots\\_run\\runtime\\site_tags.json\n✓ 测速完成: 最优 节点2  谷歌通 3  GitHub通 1  双通 1\n✓ 当前线路已自动切到最优: 节点2\n✓ 当前线路已是最新最优: 节点2",
+    "ok": true
+  },
+  "search": {
+    "text": "节",
+    "count_label": "共 3 个可用节点（有速度的按速度优先，其余按延迟）"
+  },
+  "verdict": {
+    "retest_reflects_new_round": true
+  }
+}

@@ -453,6 +453,30 @@ def _out(msg: str) -> None:
         pass
 
 
+def selfcheck() -> dict:
+    """运行环境自检: 重点是打包版里的 HTTPS 能不能用。
+
+    打包版里 `_ssl.pyd` 若配错 libssl/libcrypto (同名不同版, 比如构建机 PATH 上有
+    Git 自带的 openssl DLL), `import ssl` 会失败 → requests 的 HTTPS 全部报
+    "Can't connect to HTTPS URL because the SSL module is not available" →
+    界面永远显示 "✗ Google 不可达"、下载测速全是 0, 而 CLI 却正常。
+    """
+    info = {"frozen": is_frozen(), "python": sys.version.split()[0]}
+    try:
+        import ssl as _ssl
+        info["openssl"] = str(getattr(_ssl, "OPENSSL_VERSION", ""))
+    except Exception as e:
+        info["openssl"] = f"不可用: {type(e).__name__}: {e}"
+    try:
+        import proxy_common as _pc
+        info["https"] = ("ok" if _pc.ssl_available()
+                         else "缺失 (_ssl / OpenSSL DLL 不配套)")
+        info["core"] = ("存在" if Path(_pc.CORE_EXE).exists() else f"缺失: {_pc.CORE_EXE}")
+    except Exception as e:
+        info["https"] = f"检查失败: {type(e).__name__}: {e}"
+    return info
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="安装、快捷方式与开机自启")
     ap.add_argument("--install", action="store_true", help="安装到用户目录并创建快捷方式")
@@ -460,6 +484,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--start-menu", action="store_true", help="创建开始菜单快捷方式")
     ap.add_argument("--autostart", choices=["on", "off"], help="开启/关闭开机自启")
     ap.add_argument("--status", action="store_true", help="查看状态")
+    ap.add_argument("--selfcheck", action="store_true",
+                    help="环境自检: HTTPS/SSL 能力、核心文件等")
     # 自动任务入口 —— 打包版没有 python 解释器, 计划任务必须调本 exe
     ap.add_argument("--once-fetch", action="store_true", help="立即抓取一次节点")
     ap.add_argument("--once-test", action="store_true", help="立即测速一次并挂载最优线路")
@@ -467,6 +493,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hour", type=int, default=8, help="每日抓取时间 (小时)")
     ap.add_argument("--minute", type=int, default=0, help="每日抓取时间 (分钟)")
     args = ap.parse_args(argv)
+
+    if args.selfcheck:
+        info = selfcheck()
+        for k, v in info.items():
+            _out(f"{str(k):10s}{v}")
+        return 0 if str(info.get("https", "")).startswith("ok") else 2
 
     # 自动任务类命令走 auto_tasks (不要落到下面的安装逻辑里)
     if args.once_fetch or args.once_test or args.install_task:

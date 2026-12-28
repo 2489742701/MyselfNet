@@ -41,6 +41,9 @@ except Exception:
 ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
         else Path(__file__).resolve().parent)
 _IS_WIN = sys.platform == "win32"
+# 桌面版是窗口程序 (console=False), 没有控制台可继承: 调 powershell/taskkill
+# 这类控制台程序时不带 CREATE_NO_WINDOW 就会新开一个 CMD 黑框闪一下。
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CORE_NAME = "mihomo.exe" if _IS_WIN else "mihomo"
 CORE_EXE = ROOT / "core" / CORE_NAME
 RUNTIME = ROOT / "runtime"
@@ -1023,6 +1026,24 @@ def core_running() -> bool:
         return False
 
 
+def detect_foreign_core() -> bool:
+    r"""有没有"另一个 windoworld 副本"的核心正占着 9090 端口。
+
+    桌面版装在 ...\Programs\windoworld、CLI 装在 ...\Programs\windoworld-cli,
+    各有独立 runtime / secret, 却绑定同一组端口 7890/9090/7891。9090 有响应
+    但用本副本的 secret 拿不到 /version (401) → 核心是别的副本启动的:
+    同时操作会互抢线路 (一个写 config、一个 401、或 start_core 兜底把对方核心杀掉)。
+    这里只做"运行前提示", 不自动杀进程, 也不改任何配置。
+    """
+    try:
+        r = requests.get(api_base() + "/version",
+                         headers={"Authorization": f"Bearer {get_secret()}"},
+                         timeout=2, proxies=_no_proxy())
+        return r.status_code == 401
+    except Exception:
+        return False
+
+
 def apply_config() -> bool:
     """启动核心, 或让已运行的核心重载 runtime/config.yaml。"""
     if core_running():
@@ -1048,7 +1069,8 @@ def start_core() -> bool:
             r = None
         if r is not None and r.status_code == 200:
             return True
-        log("检测到其它实例的核心占用 API 端口 (secret 不匹配), 清理后重启")
+        log("检测到其它副本 (CLI / 另一个安装目录) 的核心占着 9090 且 secret 不同: "
+            "将清理并重启本副本核心; 建议同一时间只运行一个 windoworld 版本")
     if not ensure_core():
         return False
     RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -1112,7 +1134,7 @@ def _all_mihomo_pids() -> list[int]:
         try:
             r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=20)
+                               timeout=20, creationflags=CREATE_NO_WINDOW)
             for line in (r.stdout or "").split():
                 if line.strip().isdigit():
                     pids.append(int(line.strip()))
@@ -1121,7 +1143,8 @@ def _all_mihomo_pids() -> list[int]:
     else:
         try:
             r = subprocess.run(["pgrep", "-x", CORE_NAME], capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=10)
+                               text=True, encoding="utf-8", errors="replace", timeout=10,
+                               creationflags=CREATE_NO_WINDOW)
             for line in (r.stdout or "").split():
                 if line.strip().isdigit():
                     pids.append(int(line.strip()))
@@ -1152,7 +1175,8 @@ def _kill_pids(pids: list[int]) -> int:
     for pid in pids:
         try:
             if _IS_WIN:
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=15)
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True,
+                               timeout=15, creationflags=CREATE_NO_WINDOW)
             else:
                 os.kill(pid, 9)
         except Exception:
@@ -1172,7 +1196,7 @@ def _core_pids() -> list[int]:
         try:
             r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=20)
+                               timeout=20, creationflags=CREATE_NO_WINDOW)
             for line in (r.stdout or "").split():
                 if line.strip().isdigit():
                     pids.append(int(line.strip()))
@@ -1181,7 +1205,8 @@ def _core_pids() -> list[int]:
     else:
         try:
             r = subprocess.run(["pgrep", "-f", str(CONFIG_FILE)], capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=10)
+                               text=True, encoding="utf-8", errors="replace", timeout=10,
+                               creationflags=CREATE_NO_WINDOW)
             for line in (r.stdout or "").split():
                 if line.strip().isdigit():
                     pids.append(int(line.strip()))
@@ -1421,23 +1446,98 @@ def mount_best(name: str | None = None, start_if_needed: bool = True,
         return True, name
 
 
-def check_google_via_proxy(port: int = MIXED_PORT, timeout: float = 8) -> bool:
-    """经本地代理访问 Google 204 端点, 校验线路真实可用。"""
+def ssl_available() -> bool:
+    """当前进程能不能做 HTTPS (打包版缺 OpenSSL DLL 时会是 False)。
+
+    打包版里 _ssl.pyd 与 libssl/libcrypto 版本不匹配 (比如构建机 PATH 上有 Git 的
+    openssl DLL 被误收进去) 时, `import ssl` 会抛 ImportError, urllib3 把 ssl 当作
+    不存在 → 任何 HTTPS 请求都报 "Can't connect to HTTPS URL because the SSL module
+    is not available"。以前没人看得见这个错误, 界面上只会显示"✗ Google 不可达"。
+    """
     try:
-        r = requests.get(GOOGLE_TEST_URL, timeout=timeout, allow_redirects=False,
-                         proxies={"http": f"http://127.0.0.1:{port}",
-                                  "https": f"http://127.0.0.1:{port}"})
-        return r.status_code in (200, 204)
+        import ssl  # noqa: F401
+        import urllib3.connection as _uc
+        return getattr(_uc, "ssl", None) is not None
     except Exception:
         return False
+
+
+# 探测结果的三种含义 (不能把"超时没测出来"当成"不可达"):
+PROBE_OK = "ok"            # 明确能通 (HTTP 200/204)
+PROBE_FAIL = "fail"        # 明确不通 (HTTP 非 200/204 / 连接被重置 / TLS 失败, 重试后仍如此)
+PROBE_TIMEOUT = "timeout"  # 探测超时或只有超时/网络错误 → 未确定, 不能当不可达
+
+
+def _probe_url_via_proxy(url: str, port: int = MIXED_PORT, attempts: int = 2,
+                         timeout: float = 8.0, backoff: float = 0.15,
+                         ok_codes: tuple = (200, 204)) -> str:
+    """经本地代理端口探一个 URL, 返回三态 (ok / fail / timeout)。
+
+    * 单次超时 / 瞬时网络错误不能直接判"不可达": 先重试 attempts-1 次;
+    * 只要有任何一次是超时 → 结论是"未确定"(timeout), 不是 fail;
+    * 只有每次都是明确的失败 (HTTP 状态不对 / 连接被重置) 才返回 fail。
+    """
+    proxies = {"http": f"http://127.0.0.1:{port}", "https": f"http://127.0.0.1:{port}"}
+    saw_timeout = False
+    last = ""
+    for i in range(max(1, int(attempts))):
+        try:
+            r = requests.get(url, timeout=timeout, allow_redirects=False, proxies=proxies)
+            if r.status_code in ok_codes:
+                return PROBE_OK
+            last = f"HTTP {r.status_code}"
+        except requests.exceptions.Timeout as e:
+            saw_timeout = True
+            last = f"Timeout: {e}"
+        except Exception as e:            # ConnectionError / ProxyError / SSLError …
+            last = f"{type(e).__name__}: {e}"
+        if i + 1 < attempts:
+            time.sleep(backoff)
+    log(f"探测 {url} 未通过 ({last}) → " + ("探测超时(未确定)" if saw_timeout else "明确不通"))
+    return PROBE_TIMEOUT if saw_timeout else PROBE_FAIL
+
+
+def probe_google_via_proxy(port: int = MIXED_PORT, attempts: int = 2,
+                          timeout: float = 8.0, backoff: float = 0.15) -> str:
+    """经本地代理访问 Google 204 端点的三态判定: ok / fail / timeout。"""
+    return _probe_url_via_proxy(GOOGLE_TEST_URL, port, attempts, timeout, backoff,
+                                (200, 204))
+
+
+def probe_github_via_proxy(port: int = MIXED_PORT, attempts: int = 2,
+                           timeout: float = 8.0, backoff: float = 0.15) -> str:
+    """经本地代理访问 GitHub API 的三态判定: ok / fail / timeout。"""
+    return _probe_url_via_proxy(GITHUB_TEST_URL, port, attempts, timeout, backoff, (200,))
+
+
+def probe_exit(port: int = MIXED_PORT, attempts: int = 2, timeout: float = 6.0,
+               backoff: float = 0.15) -> str:
+    """当前线路 (7890 → PROXY → BEST) 能否真正出网: ok / fail / timeout。
+
+    Google 优先; Google 没通再看 GitHub (rate_limit 被限流会回 403 —— 归为 fail,
+    所以只要 Google 通就不会因为 GitHub 限流被误判)。没有任何一次成功、且出现过
+    超时 → 未确定; 全部是明确失败才算"确定不通"。
+    """
+    g = probe_google_via_proxy(port, attempts=attempts, timeout=timeout, backoff=backoff)
+    if g == PROBE_OK:
+        return PROBE_OK
+    h = probe_github_via_proxy(port, attempts=attempts, timeout=timeout, backoff=backoff)
+    if h == PROBE_OK:
+        return PROBE_OK
+    if g == PROBE_TIMEOUT or h == PROBE_TIMEOUT:
+        return PROBE_TIMEOUT
+    return PROBE_FAIL
+
+
+def check_google_via_proxy(port: int = MIXED_PORT, timeout: float = 8) -> bool:
+    """经本地代理访问 Google 204 端点, 校验线路真实可用 (布尔兼容接口)。
+
+    只有**明确探测到 200/204** 才返回 True; 想区分"未确定"请用
+    probe_google_via_proxy() 拿三态结果。
+    """
+    return probe_google_via_proxy(port, attempts=2, timeout=timeout) == PROBE_OK
 
 
 def check_github_via_proxy(port: int = MIXED_PORT, timeout: float = 8) -> bool:
-    """经本地代理访问 GitHub API, 校验线路对 GitHub 可用。"""
-    try:
-        r = requests.get(GITHUB_TEST_URL, timeout=timeout,
-                         proxies={"http": f"http://127.0.0.1:{port}",
-                                  "https": f"http://127.0.0.1:{port}"})
-        return r.status_code == 200
-    except Exception:
-        return False
+    """经本地代理访问 GitHub API, 校验线路对 GitHub 可用 (布尔兼容接口)。"""
+    return probe_github_via_proxy(port, attempts=2, timeout=timeout) == PROBE_OK

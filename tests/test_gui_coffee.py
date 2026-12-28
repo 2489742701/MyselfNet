@@ -1,0 +1,446 @@
+# -*- coding: utf-8 -*-
+"""咖啡豆新前端 (gui_coffee) + 无头后端 (gui_backend) 的契约/点击链路测试。
+
+覆盖:
+  * 契约: snapshot() 字段 / 三种选线模式 / 事件 / 命令 (与 docs/frontend_contract.md 对齐)
+  * 点击 → 后端命令 → 状态 → 界面显示 全链路 (拉取测速、取消、排队、选节点、切模式)
+  * Google 三态 (可达 / 明确不可达 / 超时未确定 / 未检测)
+  * 设置弹窗: 开机自启 / 桌面快捷方式 / 打开 Edge(防连点) / 日志(真实)
+  * 没有任何 mock 假数据 (源码扫描 + 参考稿的假节点名不在新前端里)
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import proxy_common as pc
+import proxy_test as pt
+import smart_tools
+
+pytest.importorskip("PySide6")
+from PySide6.QtWidgets import QMessageBox
+
+import gui_backend
+import gui_coffee
+from conftest import pump_until
+
+ROOT = Path(__file__).resolve().parent.parent
+
+STANDARD_DELAYS = {"节点0": (900, None), "节点1": (300, 400), "节点2": (500, 600)}
+STANDARD_SPEED = {"节点0": 1, "节点1": 1, "节点2": 6}     # 下载最快 = 节点2
+
+
+@pytest.fixture()
+def net(iso, fake_proxies, core):
+    pc.write_config(pc.load_proxies(), "节点0")
+    core.boot()
+    return core
+
+
+@pytest.fixture()
+def win(qapp, iso, fake_proxies, core, no_modal):
+    """咖啡豆主窗口 (auto=False: 不触发启动自动化/网络抓取)。"""
+    pc.write_config(pc.load_proxies(), "节点0")
+    core.boot()
+    w = gui_coffee.CoffeeWindow(auto=False,
+                                backend=gui_backend.Backend(auto_startup=False))
+    w.show()
+    yield w
+    try:
+        w.close()
+        w.backend.close()
+    except Exception:
+        pass
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def _wait_idle(win, qapp, timeout=15.0) -> bool:
+    ok = pump_until(qapp, lambda: (not win.backend.test_running
+                                   and win.backend.busy_ops == 0
+                                   and not win.backend.fetch_running), timeout=timeout)
+    try:
+        pt.wait_speed(timeout=10.0)
+    except Exception:
+        pass
+    pump_until(qapp, lambda: True, timeout=0.05)
+    return ok
+
+
+# ---------------------------------------------------------------- 契约
+def test_contract_snapshot_shape_and_doc(win):
+    snap = win.backend.snapshot()
+    assert set(snap) == {"version", "core", "google", "system_proxy", "autostart", "mode",
+                         "test", "speed", "fetch", "busy", "launching", "node_count"}
+    assert snap["version"] == gui_backend.CONTRACT_VERSION
+    assert set(snap["core"]) >= {"running", "route", "best", "tags", "delay_ms",
+                                 "speed_mbps", "route_text", "stats_text"}
+    assert set(snap["google"]) >= {"verdict", "text", "short", "hint", "level"}
+    assert [o["id"] for o in snap["mode"]["options"]] == ["latency", "access", "download"]
+    assert [o["label"] for o in snap["mode"]["options"]] == ["延迟最低", "访问最快", "下载最快"]
+    assert snap["mode"]["id"] == "latency" and snap["mode"]["label"] == "延迟最低"
+    assert set(snap["test"]) >= {"running", "auto", "cancellable", "queued", "progress", "text"}
+    assert set(snap["speed"]) >= {"pending", "fastest", "fastest_mbps"}
+    assert set(snap["busy"]) >= {"count", "active", "label"}
+    assert {"on", "server"} <= set(snap["system_proxy"])
+
+    # 契约文档存在, 并覆盖每个顶层字段 / 事件 / 命令前缀
+    doc = (ROOT / "docs" / "frontend_contract.md").read_text(encoding="utf-8")
+    for k in snap:
+        assert k in doc, f"契约文档缺少字段 {k}"
+    for ev in gui_backend.EVENTS:
+        assert ev in doc, f"契约文档缺少事件 {ev}"
+    for cmd in ("cmd_start", "cmd_stop", "cmd_toggle_power", "cmd_global", "cmd_fetch_and_test",
+                "cmd_test", "cmd_cancel_test", "cmd_retest_click", "cmd_set_mode",
+                "cmd_select_node", "cmd_launch_browser", "cmd_autostart",
+                "cmd_make_shortcut", "cmd_add_custom_routes", "cmd_test_click"):
+        assert cmd in doc and hasattr(win.backend, cmd), f"契约命令 {cmd} 缺失"
+
+
+def test_contract_has_no_mock_data():
+    """参考稿里的 random / 900ms 模拟 / 写死的假节点名, 一个都不能出现在新前端里。"""
+    for fname in ("gui_coffee.py", "gui_backend.py"):
+        src = (ROOT / fname).read_text(encoding="utf-8")
+        assert "import random" not in src and "Math.random" not in src, fname
+        for fake in ("HK 香港节点", "JP 日本东京", "US 美国节点", "SG 新加坡",
+                     "智能模式 · 自动最优", "random.randint"):
+            assert fake not in src, f"{fname} 里还有参考稿的假数据: {fake}"
+
+
+def test_contract_html_reference_uses_same_contract():
+    """HTML 版参考稿已改成对接同一契约 (没有 Math.random / setTimeout 模拟)。"""
+    html = (ROOT / "docs" / "frontend-ref" / "coffee_contract.html").read_text(encoding="utf-8")
+    assert "Math.random" not in html
+    assert "WINDOWORLD_CONTRACT" in html and "snapshot" in html
+    for k in ("core", "google", "mode", "test", "speed"):
+        assert k in html
+
+
+# ---------------------------------------------------------------- 状态 / 文案
+def test_status_pill_and_button_states_follow_snapshot(win, qapp):
+    bc = win.backend
+    # 未加速
+    bc.core_running = False
+    win._render()
+    assert "未加速" in win.lbl_status.text() and win.power_btn.label == "开始加速"
+    assert win.btn_refresh.text() == "↻ 拉取测速" and win.btn_refresh.isEnabled()
+    # 加速中
+    bc.core_running = True
+    win._render()
+    assert "加速中" in win.lbl_status.text() and win.power_btn.label == "停止加速"
+    # 用户测速中 → 按钮变「取消测速」, 进度条可见
+    bc.test_running = True
+    bc.test_auto = False
+    bc.test_progress = (42.0, "测速中 42/100 任务")
+    win._render()
+    assert "测速中 42%" in win.lbl_status.text()
+    assert win.btn_refresh.text() == "✕ 取消测速" and win.btn_refresh.isEnabled()
+    assert not win.prog.isHidden() and win.prog.value() == 42
+    # 启动自动测速中 → 按钮「⏳ 自动测速中…」(点了是排队重测, 不是取消)
+    bc.test_auto = True
+    win._render()
+    assert win.btn_refresh.text() == "⏳ 自动测速中…"
+    assert "自动测速中" in win.lbl_status.text()
+    # 忙 (启动/停止) → 按钮禁用 + 文案
+    bc.test_running = False
+    bc.busy_ops = 1
+    bc.busy_label = "启动中…"
+    win._render()
+    assert win.power_btn.isEnabled() is False and win.power_btn.label == "启动中…"
+    assert win.btn_refresh.text() == "⏳ 请稍候" and not win.btn_refresh.isEnabled()
+    assert "启动中" in win.lbl_status.text()
+    # 复位
+    bc.busy_ops = 0
+    bc.busy_label = ""
+    win._render()
+
+
+def test_mode_row_shows_real_route_and_delay(win, qapp, net):
+    net.set_delays(STANDARD_DELAYS)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    win._render()
+    assert "节点1" in win.lbl_mode_name.text(), win.lbl_mode_name.text()
+    assert win.lbl_mode_ping.text().startswith("300ms"), win.lbl_mode_ping.text()
+
+
+# ---------------------------------------------------------------- Google 三态
+def test_google_tristate_labels(win, qapp, net):
+    bc = win.backend
+    bc.core_running = True
+    bc.live_route = "节点0"
+    net.set_exit({"节点0": "timeout"})
+    bc.refresh_google()
+    assert pump_until(qapp, lambda: win._snap["google"]["verdict"] == "timeout", timeout=8)
+    assert "未确定" in win.lbl_google.text() and "不可达" not in win.lbl_google.text()
+
+    net.set_exit({"节点0": False})
+    bc.refresh_google()
+    assert pump_until(qapp, lambda: win._snap["google"]["verdict"] == "fail", timeout=8)
+    assert "不可达" in win.lbl_google.text()
+
+    net.set_exit({"节点0": True})
+    bc.refresh_google()
+    assert pump_until(qapp, lambda: win._snap["google"]["verdict"] == "ok", timeout=8)
+    assert "可达" in win.lbl_google.text()
+
+    # 核心停了 → 未检测 (标签清空, 不能留着旧结论)
+    bc.core_running = False
+    bc.refresh_google()
+    pump_until(qapp, lambda: win._snap["google"]["verdict"] is None, timeout=3)
+    win._render()
+    assert win.lbl_google.text() == ""
+
+
+# ---------------------------------------------------------------- 点击 → 命令 → 后端
+def test_power_button_forwards_to_backend(win, qapp, monkeypatch):
+    called = []
+    monkeypatch.setattr(win.backend, "cmd_toggle_power", lambda: called.append(1))
+    win.power_btn.click()
+    assert called == [1], "主按钮必须转发到后端 cmd_toggle_power"
+
+
+def test_global_button_asks_then_forwards(win, qapp, monkeypatch):
+    seen = []
+    monkeypatch.setattr(win.backend, "cmd_global", lambda on: seen.append(on))
+    monkeypatch.setattr(gui_coffee, "QMessageBox", QMessageBox)
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.No))
+    win._snap["system_proxy"]["on"] = False
+    win._on_global()
+    assert seen == [], "用户点『否』不调后端"
+
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: QMessageBox.Yes))
+    win._on_global()
+    assert seen == [True], "确认后才调 cmd_global(True)"
+
+    win.backend.system_proxy_on = lambda: True            # 让 snapshot 说"已开"
+    monkeypatch.setattr(gui_backend, "get_system_proxy",
+                        lambda: {"enabled": True, "server": "127.0.0.1:7890"})
+    win._on_global()
+    assert seen == [True, False], "已开时再点 = 关闭 (不再弹确认)"
+
+
+def test_refresh_button_fetches_then_tests(win, qapp, net, monkeypatch):
+    """「拉取测速」: 真抓取 → 真测速 → 挂到延迟最低的节点 → 界面跟着变。"""
+    calls = {"fetch": 0}
+    import fetch_nodes
+
+    def fake_fetch(*a, **k):
+        calls["fetch"] += 1
+        return {"_total_uris": 3, "_clash_nodes": 3}
+
+    monkeypatch.setattr(fetch_nodes, "run_fetch", fake_fetch)
+    net.set_delays(STANDARD_DELAYS)
+    net.set_speed(STANDARD_SPEED)
+
+    win.btn_refresh.click()
+    assert _wait_idle(win, qapp, timeout=20), "拉取+测速应在超时前结束"
+
+    assert calls["fetch"] == 1, "必须先真实拉取节点再测速"
+    st = pc.load_state()
+    assert st["best"] == "节点1" and st["route"] == "节点1"   # 延迟最低优先 (不是速度最快的节点2)
+    assert net.current_node() == "节点1"
+    assert "抓取完成" in "\n".join(win._logs) and "测速完成" in "\n".join(win._logs)
+    win._render()
+    assert "节点1" in win.lbl_mode_name.text()
+    assert win.btn_refresh.text() == "↻ 拉取测速"
+
+
+def test_refresh_button_second_click_cancels_running_test(win, qapp, net, monkeypatch):
+    """测速进行中再点同一按钮 = 取消 (按钮文案/状态跟真实状态). 不叠第二轮。"""
+    started = threading.Event()
+    release = threading.Event()
+    orig = pt.run_test
+
+    def slow(*a, **k):
+        started.set()
+        release.wait(5)
+        if k.get("cancel") is not None and k["cancel"].is_set():
+            return {"ok": False, "summary": {}, "error": "已取消", "cancelled": True}
+        return orig(*a, **k)
+
+    monkeypatch.setattr(pt, "run_test", slow)
+    import fetch_nodes
+    monkeypatch.setattr(fetch_nodes, "run_fetch",
+                        lambda *a, **k: {"_total_uris": 3, "_clash_nodes": 3})
+    net.set_delays(STANDARD_DELAYS)
+
+    win.btn_refresh.click()
+    assert pump_until(qapp, started.is_set, timeout=8)
+    assert pump_until(qapp, lambda: win.btn_refresh.text() == "✕ 取消测速", timeout=5),         win.btn_refresh.text()
+    win.btn_refresh.click()                   # 第二下 → 取消
+    release.set()
+    assert pump_until(qapp, lambda: not win.backend.test_running
+                      and win.backend.busy_ops == 0, timeout=10)
+    win._render()
+    assert win.btn_refresh.text() == "↻ 拉取测速"
+    assert pump_until(qapp, lambda: "已取消" in "\n".join(win._logs), timeout=5), win._logs
+    win._render()
+    assert "测速中" not in win.lbl_status.text()          # 状态已从"测速中"复位
+
+
+def test_auto_test_click_queues_instead_of_cancelling(win, qapp):
+    """启动自动测速期间点「拉取测速」: 不取消自动测速, 而是排队重测。"""
+    bc = win.backend
+    bc.test_running = True
+    bc.test_auto = True
+    bc.test_cancel = threading.Event()
+    bc.test_pending_args = None
+    win._render()
+    assert win.btn_refresh.text() == "⏳ 自动测速中…"
+
+    win.btn_refresh.click()
+    assert bc.test_pending_args is not None, "自动测速期间点击必须排队重测"
+    assert bc.test_cancel.is_set() is False, "不得取消自动测速"
+    assert "自动测速进行中" in "\n".join(win._logs)
+    bc.test_running = False
+    bc.test_auto = False
+    bc.test_pending_args = None
+
+
+# ---------------------------------------------------------------- 线路弹窗
+def test_nodes_dialog_lists_real_backend_rows_and_switches(win, qapp, net):
+    net.set_delays(STANDARD_DELAYS)
+    net.set_speed(STANDARD_SPEED)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    assert dlg is not None and dlg.isVisible()
+    backend_rows = win.backend.nodes(limit=200)
+    assert dlg.row_names == [r["name"] for r in backend_rows], "弹窗行必须就是后端真实数据"
+    assert "节点1" in dlg.row_buttons and "节点2" in dlg.row_buttons
+    assert "★ 节点1" in dlg.row_buttons["节点1"].findChildren(gui_coffee.QLabel)[0].text()
+    # 参考稿里的假节点一个都不在
+    for fake in ("HK 香港节点 01", "JP 日本东京", "US 美国节点"):
+        assert fake not in dlg.row_buttons
+
+    # 点另一条线路 → 后端真的切 (set_group / state)
+    dlg.row_buttons["节点2"].click()
+    assert pump_until(qapp, lambda: net.current_node() == "节点2"
+                      and pc.load_state().get("route") == "节点2", timeout=8)
+    st = pc.load_state()
+    assert st["route"] == "节点2" and st["manual"] is True
+    assert st["route_delay_G"] == 500 and st["route_delay_H"] == 600
+    assert dlg.isVisible() is False, "选完关闭弹窗 (参考稿行为)"
+
+
+def test_nodes_dialog_mode_buttons_switch_selection_mode(win, qapp, net):
+    net.set_delays(STANDARD_DELAYS)
+    net.set_speed(STANDARD_SPEED)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    assert net.current_node() == "节点1"          # 延迟最低
+
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    assert dlg.mode_buttons["latency"].isChecked()
+
+    dlg.mode_buttons["download"].click()          # → 下载最快: 节点2
+    assert pump_until(qapp, lambda: net.current_node() == "节点2", timeout=10)
+    st = pc.load_state()
+    assert st["select_mode"] == "download" and st["best"] == "节点2"
+    assert dlg.mode_buttons["download"].isChecked()
+
+    dlg.mode_buttons["access"].click()            # → 访问最快: 双站里延迟最低 = 节点1
+    assert pump_until(qapp, lambda: net.current_node() == "节点1", timeout=10)
+    assert pc.load_state()["select_mode"] == "access"
+
+
+def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
+    net.set_delays(STANDARD_DELAYS)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    dlg.ent_search.setText("节点2")
+    _ = pump_until(qapp, lambda: True, timeout=0.02)
+    assert dlg.row_names == ["节点2"], dlg.row_names
+    dlg.ent_search.setText("")
+    _ = pump_until(qapp, lambda: True, timeout=0.02)
+    assert set(dlg.row_names) >= {"节点0", "节点1", "节点2"}
+
+    # 弹窗里的「重新测速」: 真的再跑一轮 (延迟翻转 → 选到别的节点)
+    net.set_delays({"节点0": (900, None), "节点1": (600, None), "节点2": (200, 250)})
+    dlg.btn_retest.click()
+    assert _wait_idle(win, qapp, timeout=20)
+    assert net.current_node() == "节点2", "重新测速后按最新结果顶替"
+
+    # 自定义线路 → 走 pc.add_custom_routes
+    asked = {}
+    monkeypatch.setattr(pc, "add_custom_routes",
+                        lambda text: (asked.setdefault("text", text), (2, 1))[1])
+    added, failed = win.backend.cmd_add_custom_routes("vless://demo")
+    assert (added, failed) == (2, 1) and asked["text"] == "vless://demo"
+
+
+# ---------------------------------------------------------------- 设置弹窗
+def test_settings_dialog_real_actions(win, qapp, net, monkeypatch):
+    import app_launcher
+    asked = {}
+    monkeypatch.setattr(app_launcher, "status", lambda: {"autostart": False, "mode": "source"})
+    monkeypatch.setattr(app_launcher, "autostart_command", lambda *a, **k: "cmd --autostart")
+    monkeypatch.setattr(app_launcher, "apply_actions",
+                        lambda **kw: (asked.update(kw), {"installed": "", "desktop": r"C:\x.lnk"})[1])
+
+    win.open_settings()
+    dlg = win._settings_dialog
+    assert dlg is not None and dlg.isVisible()
+
+    dlg.btn_autostart.click()
+    assert pump_until(qapp, lambda: asked.get("autostart") is True, timeout=5)
+    assert pump_until(qapp, lambda: "开机自启已开启" in "\n".join(win._logs), timeout=5)
+
+    asked.clear()
+    dlg.btn_shortcut.click()
+    assert pump_until(qapp, lambda: asked.get("shortcut") is True
+                      and asked.get("start_menu") is True, timeout=5)
+    assert pump_until(qapp, lambda: "桌面快捷方式已创建" in "\n".join(win._logs), timeout=5)
+
+    # 日志框显示的是**真实**日志 (后端事件流)
+    pump_until(qapp, lambda: "桌面快捷方式已创建" in dlg.txt_log.toPlainText(), timeout=5)
+
+    # 打开 Edge: 没有浏览器 → 后端发 msg → 界面 toast (不写死)
+    monkeypatch.setattr(smart_tools, "load_apps", lambda: [])
+    dlg.btn_edge.click()
+    assert pump_until(qapp, lambda: "未找到" in win.lbl_toast.text(), timeout=5)
+
+
+def test_coffee_launch_browser_guarded_and_single(win, qapp, monkeypatch, tmp_path):
+    """「打开 Edge(走代理)」: 真实调 launch_app; 连点只拉起一次; 核心没跑时给提示。"""
+    exe = tmp_path / "msedge.exe"
+    exe.write_bytes(b"MZ")
+    edge = {"name": "Edge", "exe": str(exe), "args": [], "browser": True,
+            "isolated": False, "home": "https://www.google.com"}
+    launched = []
+    gate = threading.Event()
+    monkeypatch.setattr(smart_tools, "load_apps", lambda: [edge])
+    monkeypatch.setattr(smart_tools, "launch_app",
+                        lambda a, port, url: (launched.append((a["name"], url)), gate.wait(3)))
+
+    win.backend.core_running = False
+    # 核心没跑 → 提示, 不拉起
+    monkeypatch.setattr(gui_backend, "core_running", lambda: False)
+    win.backend.cmd_launch_browser()
+    assert pump_until(qapp, lambda: "请先点" in win.lbl_toast.text()
+                      or "请先" in "\n".join(win._logs), timeout=5)
+    assert launched == []
+
+    # 核心在线 → 只拉起一次 (连点两下)
+    win.backend.core_running = True
+    win.backend.cmd_launch_browser()
+    win.backend.cmd_launch_browser()          # 第二下: 正在启动中 → 忽略
+    gate.set()
+    assert pump_until(qapp, lambda: bool(launched), timeout=5)
+    for _ in range(20):
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert len(launched) == 1 and launched[0][0] == "Edge"

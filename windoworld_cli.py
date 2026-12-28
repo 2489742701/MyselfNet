@@ -118,6 +118,13 @@ def _start_proxy(verify: bool = True, system: bool = False) -> tuple[bool, bool]
     if not proxies:
         log("!! 没有可用节点, 先运行 windoworld-cli fetch")
         return False, False
+    try:
+        from proxy_common import detect_foreign_core
+        if detect_foreign_core():
+            log("⚠ 检测到另一个 windoworld 副本 (桌面版/其它安装目录) 的核心占着 9090 端口: "
+                "两个版本共用 7890/9090, 同时使用会互抢线路; 建议只保留一个在运行")
+    except Exception:
+        pass
     st = load_state()
     names = [p["name"] for p in proxies]
     # 线路选择顺序统一走 proxy_test.resolve_start_route (与 GUI 同一个函数,
@@ -213,14 +220,24 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- 测速/抓取
 def cmd_test(args: argparse.Namespace) -> int:
-    from proxy_test import run_test
+    from proxy_test import run_test, mode_label
     log(f"开始测速: limit={args.limit or '全部'} workers={args.workers} top={args.top}")
+    # CLI 是前台命令: 下载测速同步跑完再返回 (async_speed=False);
+    # 桌面版则是延迟测速+挂载完成后, 下载速度放后台异步测 (不阻塞连接/界面)。
     res = run_test(limit=args.limit, workers=args.workers, timeout_ms=args.timeout,
-                   top=args.top, do_speed=not args.no_speed)
+                   top=args.top, do_speed=not args.no_speed, verify_exit=True,
+                   async_speed=False)
     if res.get("ok"):
         s = res.get("summary", {})
-        print(f"✓ 测速完成: 最优 {s.get('best', '')}  "
+        print(f"✓ 测速完成: 最优 {s.get('best', '')}  (选线模式: {mode_label(s.get('select_mode'))})  "
               f"谷歌通 {s.get('google_ok', 0)}  GitHub通 {s.get('github_ok', 0)}  双通 {s.get('both_ok', 0)}")
+        verdict = s.get("exit_verdict")
+        if verdict == "timeout":
+            print("… 真实出网探测超时 (未确定): 这不代表 Google 不可达, 线路保持原样, 稍后会自动重试")
+        elif verdict == "fail":
+            print("!! 真实出网复核未通过 (最优及候选线路都确定出不了网), 线路保持原样")
+        elif verdict == "ok" and s.get("route") and s.get("route") != s.get("best"):
+            print(f"✓ 真实出网复核: 测速最优实际出网不通, 已自动换到 {s.get('route')}")
         return 0
     print(f"测速失败: {res.get('error') or '未知错误'}")
     return 1
@@ -256,12 +273,12 @@ def _route_rows() -> list[dict]:
         ds = [x for x in ds if x is not None]
         return min(ds) if ds else 10 ** 9
 
+    from proxy_test import result_rank_key, get_select_mode
+    _mode = get_select_mode()
+
     def sort_key(r: dict):
-        dg, dh = as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))
-        both = 1 if (dg is not None and dh is not None) else 0
-        # 与 GUI / pick_best 保持一致: 有速度数据的按速度优先排, 其余按延迟
-        rated = 1 if r.get("mbps") else 0
-        return (-both, -rated, -(r.get("mbps") or 0), best_delay(r))
+        # 与 GUI / pick_best 共用同一口径 (按当前选线模式排序, 不再各写一份)
+        return result_rank_key(r, _mode)
 
     out: list[dict] = []
     seen: set[str] = set()
@@ -367,6 +384,21 @@ def cmd_route_add(args: argparse.Namespace) -> int:
     added, failed = add_custom_routes(text)
     print(f"自定义线路: 新增 {added} 个, 失败 {failed} 行")
     return 0 if added or not failed else 1
+
+
+def cmd_selfcheck(args: argparse.Namespace) -> int:
+    """环境自检: 重点是打包版里的 HTTPS/SSL 能力 (坏了界面就会一直显示 Google 不可达)。"""
+    try:
+        from proxy_common import CORE_EXE, ssl_available
+    except Exception as e:
+        print(f"自检失败: {type(e).__name__}: {e}")
+        return 1
+    https_ok = ssl_available()
+    print("windoworld 环境自检")
+    print(f"HTTPS/SSL : {'✓ 正常' if https_ok else '✗ 不可用 (_ssl / OpenSSL DLL 不配套; 打包时要带上 Python 自带的 libssl/libcrypto)'}")
+    print(f"核心文件  : {'✓ 存在' if CORE_EXE.exists() else '✗ 缺失: ' + str(CORE_EXE)}")
+    print(f"运行方式  : {'安装版 exe' if getattr(sys, 'frozen', False) else '源码运行'}")
+    return 0 if https_ok else 2
 
 
 # ---------------------------------------------------------------- 下载/应用
@@ -601,6 +633,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="查看代理/线路/系统集成状态")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("selfcheck", help="环境自检 (HTTPS/SSL 能力、核心文件等)")
+    p.set_defaults(func=cmd_selfcheck)
 
     p = sub.add_parser("start", help="启动代理 (最优线路, 默认只开本机端口)")
     p.add_argument("--system", action="store_true", help="同时开启 Windows 系统代理")

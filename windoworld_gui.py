@@ -26,20 +26,22 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QTabWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from proxy_common import (
-    CORE_LOCK, MIXED_PORT, RESULT_FILE, ROOT,
-    add_custom_routes, apply_config, as_delay, check_github_via_proxy,
+    CORE_LOCK, MIXED_PORT, PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, RESULT_FILE, ROOT,
+    add_custom_routes, apply_config, check_github_via_proxy,
     check_google_via_proxy, core_running, current_best, current_route, get_system_proxy,
-    load_proxies, load_state, mark_mounted, mount_best, proxy_identity, save_state, set_group,
+    load_proxies, load_state, mark_mounted, mount_best, probe_exit,
+    probe_google_via_proxy, save_state, set_group,
     set_route_state, set_system_proxy, stop_core, write_config,
 )
 import smart_tools
+from gui_presenter import route_rows, route_text, stats_text
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -129,11 +131,13 @@ class Signals(QObject):
     testprog = Signal(float, str)
     dl = Signal(int, int, float)
     dl_done = Signal(str)
-    google = Signal(bool)
+    google = Signal(int, str)     # (token, verdict)  verdict: ok / fail / timeout
     msg = Signal(str)
+    speed_done = Signal(str, str)  # 后台下载测速完成: (result_id, summary-json)
     appstatus = Signal()
     # 后台线程请求界面线程执行某些动作 (跨线程直接调 QWidget 方法不安全)
-    start_test = Signal(bool)      # 参数: remount
+    start_test = Signal(bool, bool)   # 参数: (remount, auto)  auto=True 表示启动自动测速
+    queued_test = Signal(bool, bool)  # 自动测速结束后接力: (remount, force)
     remount_best = Signal()       # 用最新测速结果顶替当前线路
 
 
@@ -144,11 +148,20 @@ class App(QMainWindow):
         self._busy = False
         self._ops = 0                 # 并发操作计数 (比单一 bool 更准)
         self._test_running = False
+        self._test_auto = False            # 当前这轮是不是启动自动测速 (不可被按钮误点取消)
+        self._test_pending_args = None     # 自动测速进行中用户又点了 → 结束后接力重测
         self._test_cancel = None
         self._fetch_running = False
         self._dl_running = False
+        self._launching = False      # 应用启动进行中 (连点防重入: 只拉起一次)
+        self._poll_tick = threading.Event()   # 轮询唤醒器: 关键操作后立刻校正一次实际线路
         self._dl_cancel = None
-        self._pinging = False
+        # Google 可达性探测 (三态 ok/fail/timeout, 带序号: 过期/跨线路结果丢弃)
+        self._probe_seq = 0
+        self._probe_inflight = None      # 在途探测的 token
+        self._probe_verdict = None       # 最近一次采纳的结论
+        self._probe_route = None         # 该结论对应的线路 (线路变了结论作废)
+        self._select_mode = "latency"    # 选线模式: latency(默认) / access / download
         self._scheduler = None
         self._core_running = False
         self._live_route = ""     # 核心实际生效的线路 (后台轮询拿到, 不在界面线程做 HTTP)
@@ -161,6 +174,13 @@ class App(QMainWindow):
         self.setMinimumSize(920, 640)
         self._build()
         self._connect()
+        # 后台下载测速完成 → 跨线程通知界面 (proxy_test 的线程只认这个回调)
+        try:
+            from proxy_test import set_speed_sink
+            set_speed_sink(lambda rid, summary: self.sig.speed_done.emit(
+                str(rid), json.dumps(summary or {}, ensure_ascii=False)))
+        except Exception:
+            pass
         # 旧版本遗留的 state.json 字段先迁移一次 (删 ok_count、修正 manual)。
         # 不迁移的话: 界面上的手动标记与旧文件里的残留值矛盾, 启动流程
         # 会把用户手动选的线路当成"没选过"而顶掉。
@@ -183,8 +203,6 @@ class App(QMainWindow):
 
     # ------------------------------------------------------------ 启动自动化
     def _auto_refresh(self):
-        if self._pinging:
-            return
         self.refresh_status()
 
     def _nodes_ready(self) -> bool:
@@ -237,6 +255,16 @@ class App(QMainWindow):
                 from auto_tasks import AutoScheduler, ensure_fresh, set_log_sink
                 # 自动任务的日志要进 GUI 日志页, 否则用户在界面上看不到任何提示
                 set_log_sink(lambda m: self.sig.log.emit(m))
+                # 运行前提示: 桌面版与 CLI 各有独立 runtime/secret 却共用 7890/9090,
+                # 另一个副本的核心在跑时先告知用户 (不自动杀、不改配置)
+                try:
+                    from proxy_common import detect_foreign_core
+                    if detect_foreign_core():
+                        self.sig.log.emit("⚠ 检测到另一个 windoworld 副本 (CLI/其它安装目录) 的核心占着 "
+                                          "9090 端口: 两个版本共用 7890/9090, 同时使用会互抢线路; "
+                                          "建议只保留一个在运行")
+                except Exception:
+                    pass
                 # 定时测速换线后要刷新界面 —— 否则界面还显示旧线路,
                 # 用户以为"自动测速没生效"。
                 try:
@@ -260,7 +288,9 @@ class App(QMainWindow):
                     # 启动流程会干等到 900 秒超时。
                     self._test_wait_done = threading.Event()
                     # on_test 必须在界面线程发起 (它要操作按钮), 用信号跨线程回主线程
-                    self.sig.start_test.emit(True)
+                    # auto=True: 启动自动测速 —— 用户此时再点「测速选最优」不能把它取消,
+                    # 而是排队等它结束后再测一轮 (否则 600ms 自动测速会被误点取消 → 不切节点)
+                    self.sig.start_test.emit(True, True)
                     # 等测速跑完再启动核心, 否则会用旧线路建配置
                     ev = self._test_wait_done
                     if ev.wait(timeout=900):
@@ -298,6 +328,8 @@ class App(QMainWindow):
                                                          best, rid)
                                     except Exception:
                                         pass
+                                if ok_mnt:
+                                    self._live_route = best
                                 self.sig.log.emit(f"{'✓' if ok_mnt else '!!'} 已自动启动代理 "
                                                   f"127.0.0.1:{MIXED_PORT}  线路: {best}")
                             else:
@@ -311,6 +343,7 @@ class App(QMainWindow):
                         ok_mnt, mnt_name = ensure_latest_mounted(
                             log_fn=lambda m: self.sig.log.emit(m))
                         if ok_mnt and mnt_name:
+                            self._live_route = mnt_name
                             self.sig.log.emit(f"✓ 当前线路已对齐最新最优: {mnt_name[:44]}")
                     except Exception as e:
                         self.sig.log.emit(f"!! 对齐最新最优线路失败: {type(e).__name__}: {e}")
@@ -501,6 +534,10 @@ class App(QMainWindow):
             item = self.app_grid.takeAt(0)
             w = item.widget()
             if w is not None:
+                # setParent(None) 立刻从控件树摘掉 (只 deleteLater 的话, 旧卡片在
+                # 事件循环处理延迟删除之前仍会被 findChildren/布局看到 → 重渲染后
+                # 卡片数量翻倍/重复点击).
+                w.setParent(None)
                 w.deleteLater()
         apps = smart_tools.load_apps()
         for i, app in enumerate(apps):
@@ -535,6 +572,19 @@ class App(QMainWindow):
         top.addWidget(self.ent_search)
         top.addWidget(self._btn("⟳ 重新测速", self._on_retest_btn))
         top.addSpacing(8)
+        top.addWidget(QLabel("选线模式:"))
+        self.cmb_mode = QComboBox()
+        for _m, _lb in (("latency", "延迟最低"), ("access", "访问最快"),
+                        ("download", "下载最快")):
+            self.cmb_mode.addItem(_lb, _m)
+        self.cmb_mode.setToolTip(
+            "决定「测速 / 启动代理」按什么选线路：\n"
+            "  延迟最低（默认）：延迟最小的线路，延迟测完就能连\n"
+            "  访问最快：双站都可用的优先，再比延迟\n"
+            "  下载最快：下载速度最高的优先（需后台测速完成）")
+        self.cmb_mode.currentIndexChanged.connect(self.on_mode_changed)
+        top.addWidget(self.cmb_mode)
+        top.addSpacing(8)
         top.addWidget(QLabel("当前:"))
         self.lbl_sel = QLabel("—")
         self.lbl_sel.setStyleSheet(f"color: {ACCENT}; font-weight: bold;")
@@ -553,7 +603,7 @@ class App(QMainWindow):
             l.setStyleSheet(f"color: {color}; font-size: 9pt;")
             legend.addWidget(l)
             legend.addSpacing(6)
-        note = QLabel("（有速度的按速度优先，其余按延迟；连不上的节点不显示）")
+        note = QLabel("（按所选「选线模式」排序；连不上的节点不显示）")
         note.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
         legend.addWidget(note)
         legend.addStretch(1)
@@ -586,78 +636,51 @@ class App(QMainWindow):
     def _fill_nodes(self):
         """按延迟从低到高填入列表; 匹配用节点身份 (协议+服务器+端口+凭据)。"""
         q = self.ent_search.text().strip().lower()
-        rows = [r for r in self._load_results() if r.get("ok")]
-
         try:
             local = load_proxies()
         except Exception:
             local = []
-        idents = {proxy_identity(p): p for p in local}
-        by_name = {p["name"]: p for p in local}
 
-        def best_delay(r):
-            ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
-            ds = [x for x in ds if x is not None]
-            return min(ds) if ds else 10 ** 9
-
-        def sort_key(r):
-            dg, dh = as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))
-            both = 1 if (dg is not None and dh is not None) else 0
-            # 与 pick_best 保持一致: 有速度数据的按速度优先排, 其余按延迟
-            rated = 1 if r.get("mbps") else 0
-            return (-both, -rated, -(r.get("mbps") or 0), best_delay(r))
-
-        rows.sort(key=sort_key)
-
-        self.tree.clear()
-        # ★ 标记要跟**核心实际生效**的线路一致, 而不是 state["best"]
-        # (最新一轮测速的最优)。用户手动选过线路时, 两者不一样 ——
-        # 界面标的那条必须是真在跑的那条。
-        # _live_route 来自后台轮询线程; 界面线程不做 HTTP (会卡 2-3 秒)。
+        # ★ 标记要跟**核心实际生效**的线路一致, 而不是 state["best"]。
+        # _live_route 由后台轮询 + 操作后的乐观更新维护; 界面线程不做 HTTP。
         cur_best = self._live_route
         if not cur_best:
             try:
                 cur_best = load_state().get("route") or ""
             except Exception:
                 cur_best = ""
+
+        # 过滤 / 去重 / 排序 / 星标判定集中在 gui_presenter (无 Qt, 可单测)
+        # 排序跟着选线模式走 (延迟最低 / 访问最快 / 下载最快)
+        rows = route_rows(self._load_results(), local, cur_best, q,
+                          self._select_mode or "latency")
+
+        self.tree.clear()
         shown = 0
-        seen_id: set[str] = set()
-        for r in rows:
-            p = idents.get(r.get("id") or "")
-            if p is None:
-                p = by_name.get(r.get("name", ""))
-            if p is None:
-                continue
-            name = p["name"]
-            ident = proxy_identity(p)
-            if ident in seen_id:
-                continue
-            seen_id.add(ident)
-            if q and q not in name.lower():
-                continue
-            d = best_delay(r)
-            if d >= 10 ** 9:
-                continue
-            tags = r.get("tags") or []
-            site = "谷歌+GitHub" if len(tags) == 2 else ("谷歌" if "G" in tags else "GitHub")
-            mbps = r.get("mbps") or 0
-            speed = f"{mbps:.2f} Mbps" if mbps else "—"
-            item = QTreeWidgetItem([f"{d} ms", site, speed, name])
-            color = GREEN if d <= FAST_MS else (ORANGE if d <= OK_MS else RED)
+        for row in rows:
+            name = row["name"]
+            label = f"★ {name}" if row["current"] else name
+            item = QTreeWidgetItem([f"{row['delay_ms']} ms", row["site"], row["speed"], label])
+            color = GREEN if row["delay_ms"] <= FAST_MS else (
+                ORANGE if row["delay_ms"] <= OK_MS else RED)
             item.setForeground(0, QColor(color))
             item.setForeground(1, QColor(MUTED))
             item.setForeground(2, QColor(MUTED))
             item.setForeground(3, QColor(FG))
             item.setData(0, Qt.UserRole, name)
-            if cur_best and name == cur_best:
+            if row["current"]:
                 # 当前线路: 标 ★ 并加粗, 一眼看出启动后选中了哪条
-                item.setText(3, f"★ {name}")
                 font = item.font(3)
                 font.setBold(True)
                 item.setFont(3, font)
             self.tree.addTopLevelItem(item)
             shown += 1
-        self.lbl_count.setText(f"共 {shown} 个可用节点（有速度的按速度优先，其余按延迟）" if shown
+        try:
+            from proxy_test import mode_label as _ml
+            _mlabel = _ml(self._select_mode or "latency")
+        except Exception:
+            _mlabel = "延迟最低"
+        self.lbl_count.setText(f"共 {shown} 个可用节点（排序: {_mlabel}）" if shown
                                else "暂无可用节点，请先测速")
 
     def _on_search_changed(self, _text: str):
@@ -695,6 +718,26 @@ class App(QMainWindow):
                 # 覆盖掉后台线程刚写的字段 (比如 auto_last_test / best)。
                 save_state({"route": name, "manual": True,
                             "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+                # 这条线路自己的实测数据写进 route_* (与 CLI 的 route use 同一口径):
+                # 否则 顶部统计在"手动线路"状态下读 route_delay/route_mbps 都是空 →
+                # 切了线路却看不到它的延迟/速度。
+                try:
+                    from proxy_test import read_latest_result
+                    _data, _b, _rid = read_latest_result()
+                    raw = next((x for x in (_data.get("results") or [])
+                                if x.get("name") == name), None)
+                except Exception:
+                    raw = None
+                if raw:
+                    ds = [x for x in (raw.get("delay_G"), raw.get("delay_H"))
+                          if isinstance(x, int) and not isinstance(x, bool)]
+                    save_state({"route_tags": raw.get("tags") or [],
+                                "route_delay": min(ds) if ds else None,
+                                "route_delay_G": raw.get("delay_G"),
+                                "route_delay_H": raw.get("delay_H"),
+                                "route_mbps": raw.get("mbps") or 0})
+                # 立刻反映到顶部/列表, 不等下一次轮询
+                self._live_route = name
                 self.sig.log.emit(f"✓ 切换线路: {name}")
             else:
                 self.sig.log.emit(f"✗ 切换线路失败: {name} (核心未运行或 API 拒绝)")
@@ -780,11 +823,17 @@ class App(QMainWindow):
         s.appstatus.connect(self._refresh_app_status)
         # 后台线程 → 界面线程: 测速必须在界面线程发起 (它要操作按钮/进度条)
         s.start_test.connect(self._on_start_test)
+        s.queued_test.connect(self._on_queued_test)
         s.remount_best.connect(self._on_remount_best)
+        s.speed_done.connect(self._on_speed_done)
 
-    def _on_start_test(self, remount: bool):
+    def _on_start_test(self, remount: bool, auto: bool = False):
         """后台线程请求在界面线程发起测速 (跨线程直接调 QWidget 方法不安全)。"""
-        self.on_test(remount=remount)
+        self.on_test(remount=remount, auto=auto)
+
+    def _on_queued_test(self, remount: bool, force: bool):
+        """自动测速结束后接力发起用户排队的那一轮测速 (界面线程)。"""
+        self.on_test(remount=remount, force=force)
 
     def _on_remount_best(self):
         """用最新一轮测速结果顶替当前线路 (界面线程入口)。"""
@@ -809,6 +858,7 @@ class App(QMainWindow):
             # 只更新 route (实际生效的线路); best 由测速结果决定。
             save_state({"route": name, "manual": False,
                         "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+            self._live_route = name
             self.sig.status.emit()
             self.sig.nodes.emit()
         return ok, name
@@ -834,9 +884,60 @@ class App(QMainWindow):
             self.dl_bar.setValue(0)
         self.btn_dl_cancel.setVisible(False)
 
-    def _on_google(self, ok):
-        self.lbl_google.setText("✓ Google 可达" if ok else "✗ Google 不可达")
-        self.lbl_google.setStyleSheet(f"color: {GREEN if ok else RED}; font-size: 9pt;")
+    def _reset_google(self):
+        """核心未运行: 标签清空, 在途探测作废 (不能稍后把"可达/不可达"又点亮)。"""
+        self._probe_seq += 1
+        self._probe_inflight = None
+        self._probe_verdict = None
+        self._probe_route = None
+        self.lbl_google.setText("")
+        self.lbl_google.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
+
+    def _request_google_probe(self):
+        """UI 线程: 按需发起一次 Google 可达探测 (三态 + 序号, 过期/跨线路结果丢弃)。
+
+        * ok → 可达;  fail → 明确不可达;  timeout → 探测超时(未确定), 不能当不可达显示
+        * 线路变了 (换线/切模式/重启) → 旧结论作废, 立刻显示"检测中"并重新探测
+        * 测速进行中不探测 (核心在重载配置/满载, 探测容易超时 → 误判不可达)
+        """
+        if self._test_running:
+            return
+        if self._probe_route != self._live_route:
+            self._probe_route = self._live_route
+            self._probe_verdict = None
+            self._probe_seq += 1
+            self._probe_inflight = None
+            self.lbl_google.setText("… Google 检测中")
+            self.lbl_google.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
+        if self._probe_inflight is not None:
+            return
+        self._probe_seq += 1
+        token = self._probe_seq
+        self._probe_inflight = token
+
+        def ping():
+            try:
+                verdict = probe_google_via_proxy(MIXED_PORT, attempts=2, timeout=6.0)
+            except Exception:
+                verdict = PROBE_TIMEOUT
+            self.sig.google.emit(token, str(verdict))
+
+        threading.Thread(target=ping, daemon=True, name="google-probe").start()
+
+    def _on_google(self, token, verdict):
+        if token != self._probe_seq:
+            return                       # 过期探测 (线路已切换/已重置) → 丢弃, 不覆盖新结论
+        self._probe_inflight = None
+        self._probe_verdict = verdict
+        if verdict == PROBE_OK:
+            self.lbl_google.setText("✓ Google 可达")
+            self.lbl_google.setStyleSheet(f"color: {GREEN}; font-size: 9pt;")
+        elif verdict == PROBE_FAIL:
+            self.lbl_google.setText("✗ Google 不可达")
+            self.lbl_google.setStyleSheet(f"color: {RED}; font-size: 9pt;")
+        else:
+            self.lbl_google.setText("… Google 探测超时 (未确定)")
+            self.lbl_google.setStyleSheet(f"color: {ORANGE}; font-size: 9pt;")
 
     def _on_msg(self, text):
         QMessageBox.information(self, "提示", text)
@@ -853,10 +954,15 @@ class App(QMainWindow):
         state = not self._busy
         for b in (self.btn_start, self.btn_test, self.btn_off, self.btn_fetch, self.btn_global):
             b.setEnabled(state)
+        try:
+            self.cmb_mode.setEnabled(state)     # 测速进行中不允许切换选线模式
+        except Exception:
+            pass
         if self._test_running:
             self.btn_off.setEnabled(True)
             self.btn_test.setEnabled(True)
-            self.btn_test.setText("✕ 取消测速")
+            # 自动测速中: 按钮不再是"取消" —— 点它 = 排队重测 (保护启动自动测速)
+            self.btn_test.setText("⏳ 自动测速中…" if self._test_auto else "✕ 取消测速")
         else:
             self.btn_test.setText("⚡ 测速选最优")
 
@@ -877,69 +983,26 @@ class App(QMainWindow):
         self.btn_global.setText("🌐 全局代理: 开" if global_on else "🌐 全局代理: 关")
         self._set_prop(self.btn_global, "accent", "true" if global_on else "false")
         # "当前线路" = 核心实际在跑的那条 (不是最新测速的最优)。
-        # 两者不一致时明确标出来, 否则用户会以为界面显示的就是在跑的线路。
+        # 拼接口径集中在 gui_presenter (无 Qt, 可单测), 避免两处各写一份写歪:
+        # 尤其 route != best 时标签/延迟要用本条线路的, 不能拿最优那条张冠李戴。
         route = self._live_route or st.get("route") or st.get("best") or "—"
-        best = st.get("best") or ""
-        # 标签跟着**当前线路**走: 当前线路是用户手动选的那条时, 用 best_tags
-        # 显示会把别的节点的标签贴到它头上 (实测数据张冠李戴)。
-        if route and route != best:
-            tags = st.get("route_tags") or []
-        else:
-            tags = st.get("best_tags") or []
-        tag_txt = f" [{'/'.join(tags)}]" if tags else ""
-        if best and route and route != best:
-            # "最新最优尚未挂载"要显式提示 —— 否则用户以为界面显示的就是最新最优,
-            # 实际核心里跑的是别的线路 (比如手动选过, 或上一轮挂载失败)。
-            # 只在"当前≠最新最优"时才查结果文件: 它要读 50KB+ 的 JSON,
-            # 状态是每秒刷新一次的, 没必要每次都读盘。
-            pending = ""
-            try:
-                from proxy_test import pending_best
-                pend_name, _rid = pending_best()
-                pending = pend_name
-            except Exception:
-                pending = ""
-            hint = "  ⚠ 最新最优尚未挂载" if pending else ""
-            self.lbl_route.setText(f"当前线路: {route}{tag_txt}  (最新最优: {best[:44]}){hint}")
-        else:
-            self.lbl_route.setText(f"当前线路: {route}{tag_txt}")
-        parts = []
-        # 延迟/速度同样跟着当前线路走 (和标签一个道理)。
-        # as_delay: 历史结果文件里 delay 可能是 list (脏数据), 直接拿去
-        # 拼接会显示成 "谷歌 ['DE...','G',None]ms"; 解包更会直接崩。
-        if route and route != best:
-            dg = as_delay(st.get("route_delay_G"))
-            dh = as_delay(st.get("route_delay_H"))
-            mbps = st.get("route_mbps")
-        else:
-            dg = as_delay(st.get("best_delay_G"))
-            dh = as_delay(st.get("best_delay_H"))
-            mbps = st.get("best_mbps")
-        if dg:
-            parts.append(f"谷歌 {dg}ms")
-        if dh:
-            parts.append(f"GitHub {dh}ms")
-        if mbps:
-            parts.append(f"{mbps} Mbps")
-        if st.get("tested_at"):
-            parts.append(f"测于 {st['tested_at']}")
-        if st.get("ok_g") is not None:
-            parts.append(f"谷歌通 {st.get('ok_g', 0)}  GitHub通 {st.get('ok_h', 0)}  "
-                         f"双通 {st.get('ok_both', 0)}/{st.get('total', '?')}")
-        self.lbl_stats.setText("  ·  ".join(parts) or "尚未测速")
+        self.lbl_route.setText(route_text(st, route))
+        self.lbl_stats.setText(stats_text(st, route))
+        # 选线模式跟着 state 走 (CLI 改了也能同步), 下拉框不回环触发切换
+        mode = str(st.get("select_mode") or "latency")
+        self._select_mode = mode
+        try:
+            idx = self.cmb_mode.findData(mode)
+            if idx >= 0 and idx != self.cmb_mode.currentIndex():
+                self.cmb_mode.blockSignals(True)
+                self.cmb_mode.setCurrentIndex(idx)
+                self.cmb_mode.blockSignals(False)
+        except Exception:
+            pass
         if running:
-            if not self._pinging:
-                self._pinging = True
-
-                def ping():
-                    try:
-                        ok = check_google_via_proxy(MIXED_PORT, timeout=6)
-                    finally:
-                        self._pinging = False
-                    self.sig.google.emit(bool(ok))
-                threading.Thread(target=ping, daemon=True).start()
+            self._request_google_probe()
         else:
-            self.lbl_google.setText("")
+            self._reset_google()
 
     def _poll_core(self):
         """后台轮询核心存活状态 (不在界面线程做 HTTP)。"""
@@ -966,7 +1029,18 @@ class App(QMainWindow):
             if changed:
                 self._core_running = running
                 self.sig.status.emit()
-            self._closing.wait(3)
+            # 可被 _kick_live_refresh() 立刻唤醒: 刚发生过线路切换时不必干等满 3 秒
+            self._poll_tick.wait(3)
+            self._poll_tick.clear()
+
+    def _kick_live_refresh(self):
+        """唤醒轮询线程, 让它尽快用核心里的真实线路校正界面 (_live_route)。
+
+        界面显示"当前线路"/列表 ★ 用的是 _live_route。若只在每次操作时乐观写入,
+        一旦核心状态被外部改变 (计划任务、另一个副本), 界面不会自己跟上 —— 所以
+        保留轮询作兜底, 但把固定 3 秒改成"可唤醒", 操作后立刻校正一次。
+        """
+        self._poll_tick.set()
 
     # ------------------------------------------------------------ 系统集成
     def _refresh_app_status(self):
@@ -1026,6 +1100,9 @@ class App(QMainWindow):
             finally:
                 self.sig.busy.emit(False)
                 self.sig.status.emit()
+                # 操作后立刻唤醒轮询线程校正「核心是否在跑 / 实际线路」
+                # (否则最多会有 3 秒界面与真实状态不一致)
+                self._kick_live_refresh()
         self._set_busy(True)
         threading.Thread(target=wrap, daemon=True).start()
 
@@ -1068,57 +1145,31 @@ class App(QMainWindow):
                                 mark_mounted(str(data.get("updated_at") or ""), best, rid)
                         except Exception:
                             pass
-            ok_g = check_google_via_proxy(MIXED_PORT)
-            ok_h = check_github_via_proxy(MIXED_PORT)
-            switched = False
-            if not (ok_g and ok_h):
-                self.sig.log.emit(f"当前线路 Google={'✓' if ok_g else '✗'} GitHub={'✓' if ok_h else '✗'}, 自动切换可用线路…")
-                okrows = []
-                try:
-                    data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
-                    okrows = [r for r in data.get("results", []) if r.get("ok")]
-                except Exception:
-                    pass
-                # 按**速度**优先试, 不是按结果文件原序 (原序=延迟序,
-                # 会先试慢节点)。双站节点再排前面。
-                def _rank(r):
-                    tags = r.get("tags")
-                    n = len(tags) if isinstance(tags, (list, tuple)) else 0
-                    ds = [as_delay(r.get("delay_G")), as_delay(r.get("delay_H"))]
-                    ds = [x for x in ds if x is not None]
-                    return (-n, -(r.get("mbps") or 0), min(ds) if ds else 10 ** 9)
-                okrows.sort(key=_rank)
-                for r in okrows[:8]:
-                    if r["name"] not in names:
-                        continue
-                    if not set_group("BEST", r["name"]):
-                        continue
-                    time.sleep(0.4)
-                    ok_g = check_google_via_proxy(MIXED_PORT)
-                    ok_h = check_github_via_proxy(MIXED_PORT)
-                    if ok_g and ok_h:
-                        best = r["name"]
-                        # 线路切换成功 → 只改 route。best 由测速结果决定,
-                        # 这里改它会污染"最新一轮测速选出的最优"。
-                        save_state({"route": best,
-                                    "route_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                    "manual": False})
-                        switched = True
-                        break
-                if not switched:
-                    # 一条都没通: 把 BEST 组**复原**到用户指定的线路,
-                    # 别留在最后一次试过的失败线路上 (界面显示和实际不一致)
-                    set_group("BEST", best)
-                    self.sig.log.emit("!! 没有找到双站都通的线路, 已保持原线路")
-            ok_g = check_google_via_proxy(MIXED_PORT)
-            ok_h = check_github_via_proxy(MIXED_PORT)
-            if ok_g and ok_h:
+            # 启动后的出网复核 (三态): ok → 正常; timeout → 未确定(不换线/不报不可达);
+            # fail → 与测速后复核共用 verify_exit_failover, 在候选里换到确认能出网的线路。
+            verdict = None
+            try:
+                from proxy_test import verify_exit_failover
+                r_exit = verify_exit_failover(log_fn=lambda m: self.sig.log.emit(m), names=names)
+                verdict = r_exit.get("verdict")
+                if verdict == PROBE_OK and r_exit.get("switched"):
+                    best = r_exit.get("route") or best
+            except Exception as e:
+                self.sig.log.emit(f"!! 出网复核失败: {type(e).__name__}: {e}")
+            if verdict == PROBE_OK:
                 self.sig.log.emit(f"✓ 代理已启动 127.0.0.1:{MIXED_PORT} (系统代理未改动)")
-                self.sig.log.emit(f"  线路: {best}  Google={'✓' if ok_g else '✗'} GitHub={'✓' if ok_h else '✗'}")
-            else:
-                self.sig.log.emit(f"⚠ 代理已启动但线路不通 127.0.0.1:{MIXED_PORT}  "
-                                  f"线路: {best}  Google={'✓' if ok_g else '✗'} GitHub={'✓' if ok_h else '✗'}")
+                self.sig.log.emit(f"  线路: {best}  Google 可达")
+            elif verdict == PROBE_TIMEOUT:
+                self.sig.log.emit(f"⚠ 代理已启动 127.0.0.1:{MIXED_PORT}, 但 Google 出网探测超时 (未确定)")
+                self.sig.log.emit(f"  线路: {best} —— 这不代表不可达, 稍后会自动重新探测; "
+                                  f"也可点「⚡ 测速选最优」")
+            elif verdict == PROBE_FAIL:
+                self.sig.log.emit(f"⚠ 代理已启动但当前线路确定不通 127.0.0.1:{MIXED_PORT}  线路: {best}")
                 self.sig.log.emit("  建议点「⚡ 测速选最优」重新选一条")
+            else:
+                self.sig.log.emit(f"✓ 代理已启动 127.0.0.1:{MIXED_PORT} (系统代理未改动)  线路: {best}")
+            # 启动流程结束后, 界面立刻显示这一轮真正生效的线路
+            self._live_route = best
         self._run_bg(work)
 
     def on_toggle_global(self):
@@ -1175,9 +1226,89 @@ class App(QMainWindow):
             set_system_proxy(True)
             self.sig.log.emit("✓ 全局代理已开启 (原设置已备份)")
 
+    # ------------------------------------------------------------ 选线模式 / 后台下载测速
+    def on_mode_changed(self, index):
+        """下拉框切换选线模式 → 按最新结果重新选优并挂载 (用户主动动作)。"""
+        try:
+            mode = str(self.cmb_mode.itemData(index) or "latency")
+        except Exception:
+            mode = "latency"
+        self._select_mode = mode
+        try:
+            from proxy_test import set_select_mode
+            set_select_mode(mode)        # 立刻落盘: 刷新/列表排序马上按新模式
+        except Exception:
+            pass
+        self._fill_nodes()
+        self._apply_mode(mode)
+
+    def _apply_mode(self, mode: str, quiet: bool = False):
+        def work():
+            try:
+                from proxy_test import apply_select_mode, get_select_mode
+                info = apply_select_mode(mode, log_fn=lambda m: None if quiet else self.sig.log.emit(m))
+                self._select_mode = info.get("mode") or get_select_mode()
+                if info.get("error"):
+                    self.sig.log.emit(f"!! {info.get('error')}")
+                    return
+                if info.get("best"):
+                    self._live_route = info.get("route") or info.get("best") or self._live_route
+                else:
+                    self.sig.log.emit("还没有可用测速结果, 选线模式会在下次测速后生效")
+                # 「下载最快」需要速度数据: 还没有就后台补测 (不阻塞, 不影响当前线路)
+                if self._select_mode == "download" and info.get("best"):
+                    try:
+                        from proxy_test import spawn_speed_phase, speed_running
+                        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+                        rows = data.get("results") or []
+                        if rows and not any(r.get("mbps") for r in rows) and not speed_running():
+                            ridd = str(data.get("result_id") or data.get("updated_at") or "")
+                            if spawn_speed_phase(ridd, top=10,
+                                                 log_fn=lambda m: self.sig.log.emit(m)):
+                                self.sig.log.emit("尚无下载速度数据 → 已在后台补测 (不影响当前线路)")
+                    except Exception:
+                        pass
+            except Exception as e:
+                self.sig.log.emit(f"!! 切换选线模式失败: {type(e).__name__}: {e}")
+            finally:
+                self.sig.status.emit()
+                self.sig.nodes.emit()
+        threading.Thread(target=work, daemon=True, name="apply-mode").start()
+
+    def _on_speed_done(self, rid: str, payload: str):
+        """后台下载测速完成 (信号从 speed-phase 线程送到界面线程)。"""
+        try:
+            s = json.loads(payload) if payload else {}
+        except Exception:
+            s = {}
+        if s.get("ok"):
+            self.sig.log.emit(f"✓ 后台下载测速完成: 测了 {s.get('measured', 0)} 个节点, "
+                              f"最快 {str(s.get('fastest', ''))[:36]} {s.get('fastest_mbps', 0)} Mbps")
+        elif s.get("error"):
+            self.sig.log.emit(f"后台下载测速: {s.get('error')}")
+        self.sig.status.emit()
+        self.sig.nodes.emit()
+        # 用户选的正是「下载最快」→ 速度数据到手后按新模式重新选优/挂载
+        # (其它模式下, 后台测速只更新速度展示, 绝不改线路)
+        try:
+            from proxy_test import get_select_mode
+            latest = str(load_state().get("result_id") or "")
+            if get_select_mode() == "download" and rid and rid == latest:
+                self._apply_mode("download", quiet=True)
+        except Exception:
+            pass
+
+    def _queue_retest(self):
+        """自动测速进行中用户又点了测速/重新测速: 不取消自动测速, 排队一轮重测。"""
+        self._test_pending_args = {"remount": True, "force": True}
+        self.sig.log.emit("自动测速进行中 —— 不取消它; 本轮结束后会立即重新测速并切到最新最优…")
+
     def _on_test_btn(self):
-        """顶部「测速选最优」按钮: 正在测速则取消, 否则测速并挂载最优。"""
+        """顶部「测速选最优」按钮: 测速中则取消 (自动测速除外 —— 排队重测)。"""
         if self._test_running:
+            if self._test_auto:
+                self._queue_retest()
+                return
             self.on_cancel_test()
         else:
             self.on_test(remount=True)
@@ -1189,25 +1320,35 @@ class App(QMainWindow):
         speedtest_results.json 里**最新**的那条重新挂载 —— 新的顶替旧的。
         """
         if self._test_running:
+            if self._test_auto:
+                self._queue_retest()
+                return
             self.on_cancel_test()
             return
         self.on_test(remount=True, force=True)
 
-    def on_test(self, remount: bool = True, force: bool = False):
+    def on_test(self, remount: bool = True, force: bool = False, auto: bool = False):
         """后台全量测速: 不阻塞界面, 可随时取消; 并发拉高提速。
 
-        remount=True  测完后把本轮最优线路挂到 BEST/PROXY (新的顶替旧的)
+        remount=True  测完后把本轮最优线路挂到 BEST/PROXY (新的顶替旧的),
+                      并做一次真实出网复核 (不通就在 Top-N 候选里自动换线)
         force=True    测完后再按**最新结果文件**强制重新挂载一次
                       (「重新测速」按钮) —— 新的顶替旧的, 不看上一轮挂的是哪条
+        auto=True     启动自动测速: 用户再点测速按钮只排队重测, 不会把自动测速取消
         """
         if self._test_running:
-            self.sig.log.emit("测速已在进行中, 请先等待或点「取消测速」")
+            if not auto:
+                # 用户又点了一轮 (或自动测速期间点了重测): 排队, 等当前这轮结束再测
+                if self._test_pending_args is None:
+                    self._test_pending_args = {"remount": remount, "force": force}
+                    self.sig.log.emit("测速已在进行中 —— 本轮结束后会立即再测一轮")
             # **必须放行等待方** —— 启动流程在等这个 Event, 不放行的话它会
             # 干等到 900 秒超时。已经在跑的测速同样会产出新结果, 等它就行。
             if self._test_wait_done is not None:
                 self._test_wait_done.set()
             return
         self._test_running = True
+        self._test_auto = bool(auto)
         self._test_cancel = threading.Event()
 
         def prog(done, total, alive):
@@ -1221,6 +1362,7 @@ class App(QMainWindow):
         # 捕获 Event 引用: 启动流程可能在测速过程中把它置空, finally 里
         # 用捕获的引用, 避免"set 到 None"导致等待方永远等不到。
         wait_done = self._test_wait_done
+        fin = {"text": "测速完成"}   # finally 里写到进度条旁边的文案
 
         def work():
             try:
@@ -1228,15 +1370,39 @@ class App(QMainWindow):
                 res = run_test(limit=0, workers=64, timeout_ms=5000, top=10,
                                do_speed=True, alive_only=False,
                                progress=prog, cancel=cancel, log_fn=log_fn,
-                               mount=remount)
+                               mount=remount, verify_exit=bool(remount))
                 if res["ok"]:
                     s = res["summary"]
+                    try:
+                        from proxy_test import mode_label as _ml
+                        _mlabel = _ml(s.get("select_mode") or self._select_mode)
+                    except Exception:
+                        _mlabel = str(s.get("select_mode") or "")
                     self.sig.log.emit(f"✓ 测速完成: 最优 {s.get('best', '')[:44]}  "
+                                      f"(选线模式: {_mlabel})  "
                                       f"谷歌通 {s['google_ok']}  GitHub通 {s['github_ok']}  双通 {s['both_ok']}")
+                    # 乐观更新"实际生效线路": 测速刚结束时轮询缓存还停在上一轮,
+                    # 直接把本轮结果写进去, 界面立刻显示新线路 (不必等 3 秒轮询)。
+                    new_route = str(s.get("route") or s.get("best") or "")
+                    if new_route:
+                        self._live_route = new_route
+                    if s.get("speed_pending"):
+                        fin["text"] = "测速完成 (线路已生效) · 后台下载测速中…"
                     # run_test 已经把 BEST 组切到最优, 这里只补一条明确的确认, 便于用户核对
                     if remount:
+                        verdict = s.get("exit_verdict")
                         if s.get("mounted"):
                             self.sig.log.emit(f"✓ 当前线路已自动切到最优: {s.get('best', '')[:44]}")
+                            if verdict == PROBE_TIMEOUT:
+                                # 三态: 超时 = 未确定, 不能当不可达, 也不能换线
+                                self.sig.log.emit("… 出网探测超时 (未确定): 这不代表 Google 不可达, "
+                                                  "线路保持不动, 稍后会自动重新探测")
+                            elif verdict == PROBE_OK and s.get("route") and s.get("route") != s.get("best"):
+                                self.sig.log.emit(f"✓ 真实出网复核: 测速最优实际出网不通, 已自动换到 "
+                                                  f"{str(s.get('route'))[:44]}")
+                            elif verdict == PROBE_FAIL:
+                                self.sig.log.emit("!! 测速选出的最优线路真实出网不通 (Google/GitHub 明确失败), "
+                                                  "候选线路也没能出网; 可再点「⟳ 重新测速」")
                         else:
                             self.sig.log.emit("!! 最优线路未能挂载 (核心未运行或 API 拒绝), 请手动重试")
                             # 挂载失败时再按结果文件重试一次 —— 核心可能刚好是
@@ -1258,14 +1424,23 @@ class App(QMainWindow):
                 self.sig.log.emit(f"!! 测速异常: {type(e).__name__}: {e}")
             finally:
                 self._test_running = False
+                self._test_auto = False
                 if wait_done is not None:
                     wait_done.set()
                 self.sig.testprog.emit(100 if not cancel.is_set() else 0,
-                                       "测速完成" if not cancel.is_set() else "已取消")
+                                       fin["text"] if not cancel.is_set() else "已取消")
                 self.sig.busy.emit(False)
                 self.sig.status.emit()
                 self.sig.nodes.emit()
                 self.sig.apps.emit()
+                # 让轮询线程尽快用核心里的真实线路校正一遍 (兜底外部改动)
+                self._kick_live_refresh()
+                pending = self._test_pending_args
+                self._test_pending_args = None
+                if pending:
+                    # 排队的那一轮: 通过信号回到界面线程发起 (不能在工作线程里动按钮)
+                    self.sig.queued_test.emit(bool(pending.get("remount", True)),
+                                              bool(pending.get("force", True)))
         self._set_busy(True)
         self.btn_off.setEnabled(True)
         threading.Thread(target=work, daemon=True).start()
@@ -1328,18 +1503,30 @@ class App(QMainWindow):
         self._launch(app, None)
 
     def _launch(self, app, url):
-        if not self._core_running:
-            self.sig.msg.emit("请先点「启动代理」，再启动应用")
+        # 防连点重入: 同一时刻只允许一路启动 —— 否则第二下会在第一下刚拉起
+        # 浏览器后又去 taskkill + 重新拉起 (用户看到的就是"重复拉起 + 反复弹窗")。
+        if self._launching:
+            self.sig.log.emit(f"{app.get('name', '应用')} 正在启动中, 请稍候…")
             return
+        self._launching = True
 
         def work():
             try:
+                # 不能用界面线程的 3 秒轮询缓存判断核心状态: 刚点完「启动代理」
+                # 或自动启动后的几秒内缓存还是 False, 会误报"请先点启动代理"
+                # (CLI 的 app launch 是现查 core_running(), 两边行为必须一致)。
+                # 现查放在后台线程, 不在界面线程做 HTTP。
+                if not (self._core_running or core_running()):
+                    self.sig.msg.emit("请先点「启动代理」，再启动应用")
+                    return
                 smart_tools.launch_app(app, MIXED_PORT, url)
                 mode = "独立配置" if app.get("isolated") else "系统原配置"
                 self.sig.log.emit(f"✓ 启动 {app['name']} ({mode}, 走代理)")
             except Exception as e:
                 self.sig.msg.emit(str(e))
-        threading.Thread(target=work, daemon=True).start()
+            finally:
+                self._launching = False
+        threading.Thread(target=work, daemon=True, name="launch-app").start()
 
     def on_add_app(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择程序 (exe)", "",
@@ -1405,12 +1592,20 @@ class App(QMainWindow):
             self._test_cancel.set()
         if self._dl_cancel is not None:
             self._dl_cancel.set()
+        try:
+            from proxy_test import cancel_speed
+            cancel_speed(wait=False)      # 关闭窗口: 叫停后台下载测速线程, 不留悬挂线程
+        except Exception:
+            pass
         self._timer.stop()
+        self._poll_tick.set()   # 让轮询线程尽快退出
         event.accept()
 
 
 LAUNCHER_FLAGS = ("--install", "--shortcut", "--start-menu", "--autostart", "--status",
-                  "--once-fetch", "--once-test", "--install-task")
+                  "--selfcheck", "--once-fetch", "--once-test", "--install-task")
+# 默认界面 = 咖啡豆风格 (gui_coffee, 走无头后端 gui_backend);
+# `--classic` 回到旧的多标签界面 (App, 仍用同一套 proxy_common/proxy_test 后端)。
 
 
 def main(argv=None):
@@ -1433,7 +1628,16 @@ def main(argv=None):
     except Exception:
         pass
     app = QApplication(sys.argv)
-    app.setStyleSheet(QSS)
+    classic = "--classic" in argv
+    if classic:
+        app.setStyleSheet(QSS)        # 旧界面的全局 QSS 只给经典界面用
+    if not acquire_single_instance():
+        QMessageBox.information(
+            None, "windoworld 代理管家",
+            "已有一个 windoworld 窗口在运行。\n\n"
+            "同时开两个窗口会各跑一套自动测速/定时任务并抢同一个代理核心 (7890/9090)，\n"
+            "请切换到已打开的窗口 (任务栏)，或先关掉它再启动。")
+        return 0
     try:
         import app_launcher
         icon = app_launcher.icon_path()
@@ -1441,9 +1645,63 @@ def main(argv=None):
             app.setWindowIcon(QIcon(icon))
     except Exception:
         pass
-    w = App()
+    if classic:
+        w = App()
+    else:
+        # 新前端: 咖啡豆风格 —— 只做点击/信号转发/状态显示, 业务走无头后端 gui_backend.Backend
+        from gui_coffee import CoffeeWindow
+        w = CoffeeWindow()
     w.show()
     return app.exec()
+
+
+_single_instance_handle = None
+
+
+def acquire_single_instance(name: str = r"Local\WindoworldProxyManager") -> bool:
+    """桌面版单实例约束: 已有一个 windoworld GUI 在跑时返回 False。
+
+    两个 GUI 同时跑会各自执行启动自动测速 + 定时任务 + 抢同一个核心/端口,
+    用户看到的是"重复弹窗 / 线路乱跳 / 逻辑崩了"。用 Windows 命名互斥量实现,
+    进程退出 (句柄关闭) 自动释放; 非 Windows 或无权限时不做限制 (不阻塞启动)。
+    """
+    global _single_instance_handle
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        h = k32.CreateMutexW(None, False, name)
+        err = ctypes.get_last_error()
+        if not h:
+            return True
+        if err == 183:                    # ERROR_ALREADY_EXISTS
+            try:
+                k32.CloseHandle.argtypes = [ctypes.c_void_p]
+                k32.CloseHandle(h)
+            except Exception:
+                pass
+            return False
+        _single_instance_handle = h
+        return True
+    except Exception:
+        return True
+
+
+def release_single_instance() -> None:
+    """释放单实例互斥量 (正常退出/测试用)。"""
+    global _single_instance_handle
+    if _single_instance_handle:
+        try:
+            import ctypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+            k32.CloseHandle(_single_instance_handle)
+        except Exception:
+            pass
+        _single_instance_handle = None
 
 
 def _fatal(stage: str, exc: BaseException) -> None:

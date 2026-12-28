@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>咖啡豆加速 - 轻量代理工具</title>
+  <style>
+    /* =========================================
+       主题变量区：后端自定义主题只需覆盖这里
+       ========================================= */
+    :root {
+      --bg-canvas: #F3ECE4;        /* 外部衬底：燕麦奶色 */
+      --bg-card: #FFFBF7;          /* 主卡片底色：奶泡白 */
+      --bg-soft: #F0E6DC;          /* 次级按钮/块面底色：浅拿铁 */
+      --bg-soft-hover: #E5D7C8;    /* 次级按钮悬停 */
+      --primary: #8B5E3C;          /* 主色：焦糖咖啡 */
+      --primary-hover: #734C2F;    /* 主色悬停 */
+      --primary-active: #5A3A22;   /* 主色按下 */
+      --primary-glow: rgba(139, 94, 60, 0.25);
+      --accent-on: #5B8C5A;        /* 已连接状态：抹茶绿 */
+      --accent-on-glow: rgba(91, 140, 90, 0.28);
+      --accent-warn: #D98A4E;      /* 警告/中延迟：肉桂橘 */
+      --accent-err: #C85A53;       /* 错误/不可达：焙茶红 */
+      --text-main: #4A3728;        /* 主文字：深浓缩咖啡 */
+      --text-sub: #8F7A68;         /* 副文字：可可灰 */
+      --border: #E8DDD2;           /* 柔和边框 */
+      --radius-lg: 28px;
+      --radius-md: 16px;
+      --radius-sm: 12px;
+      --shadow-card: 0 18px 42px rgba(74, 55, 40, 0.12), 0 4px 12px rgba(74, 55, 40, 0.06);
+      --shadow-btn: 0 10px 24px var(--primary-glow);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-canvas);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      color: var(--text-main);
+    }
+
+    /* 主正方形卡片 */
+    .app-widget {
+      position: relative;
+      width: 316px;
+      height: 316px;
+      background: var(--bg-card);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      border: 1px solid rgba(255, 255, 255, 0.8);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    /* 顶栏：左上角设置 + 右上角小状态点 */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      border: none;
+      background: var(--bg-soft);
+      color: var(--text-main);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--bg-soft-hover);
+      transform: rotate(20deg);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--bg-soft);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-sub);
+      transition: all 0.25s ease;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-sub);
+      transition: background 0.25s ease;
+    }
+
+    .app-widget.is-running .status-pill {
+      background: rgba(91, 140, 90, 0.14);
+      color: var(--accent-on);
+    }
+
+    .app-widget.is-running .status-dot {
+      background: var(--accent-on);
+      box-shadow: 0 0 0 3px rgba(91, 140, 90, 0.2);
+    }
+
+    /* 中央大按钮：一键加速 */
+    .center-area {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: -4px;
+    }
+
+    .power-btn {
+      position: relative;
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      border: none;
+      background: linear-gradient(145deg, #9C6B46, var(--primary));
+      color: #FFFBF7;
+      box-shadow: var(--shadow-btn);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .power-btn:hover {
+      transform: scale(1.04);
+      background: linear-gradient(145deg, var(--primary), var(--primary-hover));
+    }
+
+    .power-btn:active {
+      transform: scale(0.95);
+    }
+
+    .power-btn svg {
+      width: 30px;
+      height: 30px;
+      stroke-width: 2.3;
+    }
+
+    .power-btn span {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    /* 运行中呼吸光环 */
+    .app-widget.is-running .power-btn {
+      background: linear-gradient(145deg, #6EA16D, var(--accent-on));
+      box-shadow: 0 10px 26px var(--accent-on-glow);
+    }
+
+    .app-widget.is-running .power-btn::after {
+      content: "";
+      position: absolute;
+      inset: -7px;
+      border-radius: 50%;
+      border: 2px solid var(--accent-on);
+      opacity: 0;
+      animation: breathe 2.2s infinite ease-out;
+    }
+
+    @keyframes breathe {
+      0% { transform: scale(0.92); opacity: 0.55; }
+      100% { transform: scale(1.18); opacity: 0; }
+    }
+
+    /* 中间那一行两个小按钮：全局代理 & 拉取测速 */
+    .action-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      width: 100%;
+    }
+
+    .pill-btn {
+      height: 40px;
+      border: none;
+      border-radius: var(--radius-md);
+      background: var(--bg-soft);
+      color: var(--text-main);
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .pill-btn:hover {
+      background: var(--bg-soft-hover);
+    }
+
+    .pill-btn:active {
+      transform: scale(0.97);
+    }
+
+    .pill-btn.is-active {
+      background: var(--primary);
+      color: #FFFBF7;
+      box-shadow: 0 4px 12px var(--primary-glow);
+    }
+
+    .pill-btn.is-loading svg {
+      animation: spin 0.9s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* 底部模式条：默认智能模式，点击弹出线路窗口 */
+    .mode-trigger {
+      width: 100%;
+      height: 40px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: #FFFFFF;
+      color: var(--text-main);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .mode-trigger:hover {
+      border-color: var(--primary);
+      background: #FFFDFB;
+    }
+
+    .mode-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .mode-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--text-sub);
+      font-size: 11.5px;
+      flex-shrink: 0;
+    }
+
+    /* =========================================
+       弹出窗口（遮罩 + 卡片内弹层）
+       ========================================= */
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(74, 55, 40, 0.22);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 20;
+    }
+
+    .modal-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-panel {
+      width: 284px;
+      max-height: 284px;
+      background: var(--bg-card);
+      border-radius: 22px;
+      box-shadow: 0 16px 36px rgba(74, 55, 40, 0.18);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateY(10px) scale(0.96);
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .modal-overlay.open .modal-panel {
+      transform: translateY(0) scale(1);
+    }
+
+    .modal-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    .close-btn {
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 8px;
+      background: var(--bg-soft);
+      color: var(--text-main);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+    }
+
+    .close-btn:hover {
+      background: var(--bg-soft-hover);
+    }
+
+    .modal-body {
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* 美化滚动条 */
+    .modal-body::-webkit-scrollbar {
+      width: 4px;
+    }
+    .modal-body::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 4px;
+    }
+
+    /* 线路列表项 */
+    .node-item {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: var(--bg-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: left;
+      color: var(--text-main);
+    }
+
+    .node-item:hover {
+      background: var(--bg-soft-hover);
+    }
+
+    .node-item.selected {
+      background: #FFFFFF;
+      border-color: var(--primary);
+      box-shadow: 0 2px 8px var(--primary-glow);
+    }
+
+    .node-name {
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .node-ping {
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .ping-fast { color: var(--accent-on); }
+    .ping-mid  { color: var(--accent-warn); }
+    .ping-slow { color: var(--accent-err); }
+
+    /* 设置项与开关 */
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      background: var(--bg-soft);
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      background: #D6C8BA;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s ease;
+      border: none;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      transition: transform 0.2s ease;
+    }
+
+    .switch.on {
+      background: var(--primary);
+    }
+
+    .switch.on::after {
+      transform: translateX(16px);
+    }
+
+    .log-box {
+      background: #3D2E22;
+      color: #F3E9DE;
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      max-height: 100px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      user-select: text;
+    }
+
+    .mini-toast {
+      position: absolute;
+      bottom: 66px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px);
+      background: rgba(74, 55, 40, 0.9);
+      color: #FFFBF7;
+      font-size: 11.5px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 30;
+      white-space: nowrap;
+    }
+
+    .mini-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 主正方形小工具 -->
+  <div class="app-widget" id="appWidget">
+    <!-- 顶栏 -->
+    <div class="top-bar">
+      <button class="icon-btn" id="openSettingsBtn" title="设置与运行日志" aria-label="设置与运行日志">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+
+      <div class="status-pill">
+        <span class="status-dot"></span>
+        <span id="statusText">未加速</span>
+      </div>
+    </div>
+
+    <!-- 中间主按钮 -->
+    <div class="center-area">
+      <button class="power-btn" id="powerBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+          <line x1="12" y1="2" x2="12" y2="12"></line>
+        </svg>
+        <span id="powerLabel">开始加速</span>
+      </button>
+    </div>
+
+    <!-- 两个辅按钮 + 底部智能模式入口 -->
+    <div style="display: flex; flex-direction: column; gap: 10px;">
+      <div class="action-row">
+        <button class="pill-btn" id="globalBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+          </svg>
+          <span id="globalLabel">全局: 关</span>
+        </button>
+
+        <button class="pill-btn" id="refreshBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+          <span>拉取测速</span>
+        </button>
+      </div>
+
+      <button class="mode-trigger" id="openNodesBtn">
+        <div class="mode-left">
+          <span>☕</span>
+          <span id="currentNodeText">智能模式 · 自动最优</span>
+        </div>
+        <div class="mode-right">
+          <span id="currentPingText">186ms</span>
+          <span>›</span>
+        </div>
+      </button>
+    </div>
+
+    <!-- 轻提示 -->
+    <div class="mini-toast" id="toast"></div>
+
+    <!-- 弹窗 1：线路选择窗口（点击智能模式弹出） -->
+    <div class="modal-overlay" id="nodesModal">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <span>选择加速线路</span>
+          <button class="close-btn" data-close="nodesModal">×</button>
+        </div>
+        <div class="modal-body" id="nodesList">
+          <!-- JS 动态渲染 -->
+        </div>
+      </div>
+    </div>
+
+    <!-- 弹窗 2：设置与运行日志窗口（点击左上角设置弹出） -->
+    <div class="modal-overlay" id="settingsModal">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <span>设置与日志</span>
+          <button class="close-btn" data-close="settingsModal">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="setting-row">
+            <span>开机自动启动</span>
+            <button class="switch" id="autoStartSwitch" aria-label="开机自动启动"></button>
+          </div>
+          <button class="node-item" id="shortcutBtn">
+            <span class="node-name">创建桌面快捷方式</span>
+            <span style="font-size: 11.5px; color: var(--text-sub);">点击创建</span>
+          </button>
+          <div style="font-size: 11.5px; font-weight: 700; color: var(--text-sub); margin-top: 2px;">运行日志</div>
+          <div class="log-box" id="logBox"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================
+    // 前端状态（对接后端时可替换为实际 API）
+    // =========================================
+    const state = {
+      running: false,
+      globalProxy: false,
+      autoStart: false,
+      selectedNodeId: 'smart',
+      nodes: [
+        { id: 'smart', name: '智能模式 · 自动最优', ping: 186 },
+        { id: 'hk-1', name: 'HK 香港节点 01', ping: 124 },
+        { id: 'jp-1', name: 'JP 日本东京', ping: 186 },
+        { id: 'us-1', name: 'US 美国节点', ping: 767 },
+        { id: 'sg-1', name: 'SG 新加坡', ping: 245 }
+      ],
+      logs: [
+        '[系统] 核心已就绪，等待加速指令',
+        '[模式] 当前默认：智能模式'
+      ]
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const appWidget = $('appWidget');
+
+    // 轻提示工具
+    let toastTimer;
+    function showToast(msg) {
+      const toast = $('toast');
+      toast.textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+    }
+
+    // 记录日志
+    function addLog(text) {
+      const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      state.logs.push(`[${time}] ${text}`);
+      if (state.logs.length > 30) state.logs.shift();
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const box = $('logBox');
+      box.textContent = state.logs.join('\n');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function getPingClass(ping) {
+      if (ping < 200) return 'ping-fast';
+      if (ping < 400) return 'ping-mid';
+      return 'ping-slow';
+    }
+
+    function renderNodes() {
+      const list = $('nodesList');
+      list.innerHTML = '';
+      state.nodes.forEach((node) => {
+        const btn = document.createElement('button');
+        btn.className = 'node-item' + (node.id === state.selectedNodeId ? ' selected' : '');
+        btn.innerHTML = `
+          <span class="node-name">${node.name}</span>
+          <span class="node-ping ${getPingClass(node.ping)}">${node.ping}ms</span>
+        `;
+        btn.addEventListener('click', () => {
+          state.selectedNodeId = node.id;
+          $('currentNodeText').textContent = node.name;
+          $('currentPingText').textContent = node.ping + 'ms';
+          addLog(`切换线路至：${node.name}`);
+          showToast(`已切换：${node.name}`);
+          renderNodes();
+          closeModal('nodesModal');
+        });
+        list.appendChild(btn);
+      });
+    }
+
+    // 弹窗开关
+    function openModal(id) {
+      $(id).classList.add('open');
+    }
+    function closeModal(id) {
+      $(id).classList.remove('open');
+    }
+
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.close));
+    });
+
+    document.querySelectorAll('.modal-overlay').forEach((overlay) => {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) overlay.classList.remove('open');
+      });
+    });
+
+    // 1. 加速主开关
+    $('powerBtn').addEventListener('click', () => {
+      state.running = !state.running;
+      appWidget.classList.toggle('is-running', state.running);
+      $('statusText').textContent = state.running ? '加速中' : '未加速';
+      $('powerLabel').textContent = state.running ? '停止加速' : '开始加速';
+      addLog(state.running ? '代理加速已启动' : '代理加速已停止');
+      showToast(state.running ? '加速已开启' : '已断开连接');
+    });
+
+    // 2. 全局代理开关
+    $('globalBtn').addEventListener('click', () => {
+      state.globalProxy = !state.globalProxy;
+      $('globalBtn').classList.toggle('is-active', state.globalProxy);
+      $('globalLabel').textContent = state.globalProxy ? '全局: 开' : '全局: 关';
+      addLog(`全局代理已${state.globalProxy ? '开启' : '关闭'}`);
+      showToast(state.globalProxy ? '已切换为全局代理' : '已关闭全局代理');
+    });
+
+    // 3. 重新拉取后测速
+    $('refreshBtn').addEventListener('click', () => {
+      const btn = $('refreshBtn');
+      if (btn.classList.contains('is-loading')) return;
+      btn.classList.add('is-loading');
+      addLog('正在拉取最新节点并测速...');
+      showToast('正在测速...');
+
+      setTimeout(() => {
+        // 模拟重新测速结果
+        state.nodes = state.nodes.map((n) => ({
+          ...n,
+          ping: n.id === 'smart'
+            ? Math.floor(80 + Math.random() * 120)
+            : Math.floor(90 + Math.random() * 680)
+        }));
+        const current = state.nodes.find((n) => n.id === state.selectedNodeId) || state.nodes[0];
+        $('currentPingText').textContent = current.ping + 'ms';
+        btn.classList.remove('is-loading');
+        renderNodes();
+        addLog(`测速完成，当前线路延迟 ${current.ping}ms`);
+        showToast('测速完成');
+      }, 900);
+    });
+
+    // 4. 点击智能模式 -> 弹出线路窗口
+    $('openNodesBtn').addEventListener('click', () => {
+      renderNodes();
+      openModal('nodesModal');
+    });
+
+    // 5. 点击左上角设置 -> 弹出设置与日志窗口
+    $('openSettingsBtn').addEventListener('click', () => {
+      renderLogs();
+      openModal('settingsModal');
+    });
+
+    // 设置：开机自启
+    $('autoStartSwitch').addEventListener('click', (e) => {
+      state.autoStart = !state.autoStart;
+      e.currentTarget.classList.toggle('on', state.autoStart);
+      addLog(`开机自启已${state.autoStart ? '启用' : '关闭'}`);
+      showToast(state.autoStart ? '已开启开机自启' : '已关闭开机自启');
+    });
+
+    // 设置：桌面快捷方式
+    $('shortcutBtn').addEventListener('click', () => {
+      addLog('已发送创建桌面快捷方式请求');
+      showToast('桌面快捷方式已创建');
+    });
+
+    // 初始化
+    renderNodes();
+    renderLogs();
+  </script>
+</body>
+</html>

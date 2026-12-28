@@ -273,7 +273,8 @@ def install_windows_task(hour: int = 8, minute: int = 0) -> bool:
             "schtasks", "/Create", "/F", "/SC", "DAILY",
             "/TN", name, "/TR", cmd,
             "/ST", f"{hour:02d}:{minute:02d}",
-        ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        ], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if r.returncode == 0:
             log(f"已注册 Windows 计划任务: {name} (每天 {hour:02d}:{minute:02d})")
             return True

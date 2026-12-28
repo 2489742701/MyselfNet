@@ -32,11 +32,15 @@ import requests
 from proxy_common import (
     ALIVE_FILE, BEST_FILE, CORE_LOCK, GOOGLE_TEST_URL, GITHUB_TEST_URL, MIXED_PORT,
     RESULT_FILE, SITE_TAGS_FILE, SPEEDTEST_PORT, SPEED_TEST_URL, TEST_SITES,
-    apply_config, as_delay, core_running, current_best, current_route, delay_test,
+    apply_config, as_delay, check_github_via_proxy, check_google_via_proxy, core_running,
+    current_best, current_route, delay_test,
     group_now, load_proxies, load_state, log, mark_mounted, mount_best,
+    PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, probe_exit,
     proxy_identity, record_results, save_state, set_group, set_route_state, write_config,
 )
 from proxy_common import stop_core
+
+import threading
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -199,26 +203,74 @@ def _tags_of(r: dict) -> list:
     return list(t) if isinstance(t, (list, tuple)) else []
 
 
-def pick_best(results: list[dict]) -> dict | None:
-    """选出最优线路。
+# ---------------------------------------------------------------- 选线模式
+# 默认「延迟最低」: 延迟测速一结束就能选出来、立刻挂载 → 连接可用;
+# 下载速度是挂载之后异步补测的, 默认不拿它选线路。
+SELECT_MODES = ("latency", "access", "download")
+MODE_LABELS = {"latency": "延迟最低", "access": "访问最快", "download": "下载最快"}
+DEFAULT_SELECT_MODE = "latency"
 
-    规则: 双站可用优先; 同一档内 **速度优先** (下载测速的 mbps 越大越好),
-    速度相同时再比延迟; 没有速度数据时按延迟。
-    注意: 速度优先于延迟, 否则会出现"测出了速度, 却选了延迟最低的慢节点"。
+
+def normalize_select_mode(mode) -> str:
+    m = str(mode or "").strip().lower()
+    return m if m in SELECT_MODES else DEFAULT_SELECT_MODE
+
+
+def get_select_mode() -> str:
+    """当前选线模式 (存 state.json 的 select_mode, 缺省/非法一律延迟最低)。"""
+    try:
+        m = str(load_state().get("select_mode") or DEFAULT_SELECT_MODE).strip().lower()
+    except Exception:
+        m = DEFAULT_SELECT_MODE
+    return m if m in SELECT_MODES else DEFAULT_SELECT_MODE
+
+
+def set_select_mode(mode) -> str:
+    m = normalize_select_mode(mode)
+    if str(mode or "").strip().lower() not in SELECT_MODES:
+        raise ValueError(f"未知的选线模式: {mode!r} (可选 {SELECT_MODES})")
+    save_state({"select_mode": m})
+    return m
+
+
+def mode_label(mode: str | None = None) -> str:
+    m = normalize_select_mode(mode if mode is not None else get_select_mode())
+    return MODE_LABELS[m]
+
+
+def result_rank_key(r: dict, mode: str | None = None):
+    """测速结果排序键 —— pick_best / GUI 列表 / CLI 列表 共用同一口径。
+
+      latency   (默认): 延迟最低 → 双站优先 → 有速度优先
+      access            : 访问最快 —— 双站都可用的优先 (能访问的站点最多), 再比延迟
+      download          : 下载最快 —— 有速度数据的优先, mbps 高者优先, 再比双站/延迟
+    """
+    m = normalize_select_mode(mode if mode is not None else get_select_mode())
+    both = len(_tags_of(r))
+    d = _min_delay(r)
+    mbps = r.get("mbps") or 0
+    if m == "download":
+        return (-(1 if mbps else 0), -mbps, -both, d)
+    if m == "access":
+        return (-both, d, -(mbps or 0))
+    return (d, -both, -mbps)
+
+
+def pick_best(results: list[dict], mode: str | None = None) -> dict | None:
+    """按选线模式选本轮最优 (默认 延迟最低 —— 不再按下载速度选)。
+
+    模式:
+      * latency (默认) 延迟最低: 只用延迟就能选出来 → 延迟阶段一完就挂载, 连接立即可用;
+      * access 访问最快: 双站都通的优先 (能访问的站点最多), 再比延迟;
+      * download 下载最快: mbps 高者优先; 本轮还没测出任何速度数据时退回按延迟选。
     """
     ok = [r for r in results if r.get("ok")]
     if not ok:
         return None
-    if any(r.get("mbps") for r in ok):
-        # 排序键: 双站优先 → 速度 → 延迟。
-        # 注意**不要**把没有速度数据的节点直接过滤掉: 下载测速只跑前 top 个候选,
-        # 剩下的双站节点没有 mbps, 过滤掉会导致"唯一能用的双站节点"被漏选。
-        # 没有速度数据时 mbps 记 0, 自然排在有速度的节点后面。
-        # 另外双站(tags 多) 必须排在最前, 所以用 -len(tags) 而不是 len(tags);
-        # 旧代码用 len(tags) 升序, 会把"只通一个站但速度快"的节点排到"双站都通但慢"前面。
-        ok.sort(key=lambda r: (-len(_tags_of(r)), -(r.get("mbps") or 0), _min_delay(r)))
-    else:
-        ok.sort(key=lambda r: (-len(_tags_of(r)), _min_delay(r)))
+    m = normalize_select_mode(mode if mode is not None else get_select_mode())
+    if m == "download" and not any(r.get("mbps") for r in ok):
+        m = "latency"
+    ok.sort(key=lambda r: result_rank_key(r, m))
     return ok[0]
 
 
@@ -406,20 +458,383 @@ def ensure_latest_mounted(log_fn=None, start_if_needed: bool = True) -> tuple[bo
     return ok, mounted
 
 
+
+# ---------------------------------------------------------------- 真实出网复核 / 自动换线
+def _default_exit_probe() -> str:
+    """当前线路 (7890 → PROXY → BEST) 能否真正出网: 三态 ok / fail / timeout。
+
+    Google 优先; Google 没通再看 GitHub。只要出现过超时又没成功 → timeout
+    ("未确定"), 调用方不得据此换线或显示"不可达"。
+    """
+    return probe_exit()
+
+
+def rank_candidates(results: list[dict], valid_names: list[str] | None = None,
+                    max_try: int = 8, mode: str | None = None) -> list[str]:
+    """把最新一轮测速结果里可用的候选按**当前选线模式**排好; 去重, 只保留配置里仍存在的节点。"""
+    valid = set(valid_names) if valid_names is not None else None
+    okrows = [r for r in results if isinstance(r, dict) and r.get("ok") and r.get("name")]
+    m = normalize_select_mode(mode if mode is not None else get_select_mode())
+    okrows.sort(key=lambda r: (result_rank_key(r, m), str(r.get("name"))))
+    out: list[str] = []
+    for r in okrows:
+        nm = str(r["name"])
+        if valid is not None and nm not in valid:
+            continue
+        if nm in out:
+            continue
+        out.append(nm)
+        if len(out) >= max_try:
+            break
+    return out
+
+
+def verify_exit_failover(max_try: int = 8, log_fn=None, delay: float = 0.2,
+                         probe=None, names: list[str] | None = None,
+                         rows: list[dict] | None = None) -> dict:
+    """当前线路真实出网不通时, 在测速候选里自动换到**确认**能出网的线路。
+
+    三态判定 (probe 返回 ok / fail / timeout):
+      * ok      → 不用换, 返回
+      * timeout → "未确定": 不换线、不当作不可达 (只记日志) —— 瞬时超时不能拿用户的线路去冒险
+      * fail    → 确定不通: 按当前选线模式排好的候选依次 set_group("BEST", 候选) 重探;
+                  找到能出网的 → 只写 route (best 仍归测速结果管); 全都明确不通 →
+                  把 BEST 复原到原线路; 候选里出现超时 → 结论为"未确定"(不宣称不通)。
+
+    返回 {"verdict": "ok"|"fail"|"timeout", "route": 线路名, "switched": bool, "tried": int}
+    启动代理 (GUI on_start) 与测速后复核 (run_test verify_exit=True) 共用这一份逻辑。
+    """
+    _log = log_fn or log
+    _probe = probe or _default_exit_probe
+    before = current_route() or load_state().get("route") or load_state().get("best") or ""
+    verdict = _probe()
+    if verdict == PROBE_OK:
+        return {"verdict": PROBE_OK, "route": before, "switched": False, "tried": 0}
+    if verdict == PROBE_TIMEOUT:
+        _log("出网探测超时 (未确定), 不换线路 —— 这不代表 Google 不可达, 稍后会重新探测")
+        return {"verdict": PROBE_TIMEOUT, "route": before, "switched": False, "tried": 0}
+
+    if rows is None:
+        data, _b, _rid = read_latest_result()
+        rows = data.get("results") or []
+    if names is None:
+        try:
+            names = [p["name"] for p in load_proxies()]
+        except Exception:
+            names = None
+    cands = rank_candidates(rows, names, max_try)
+    if not cands:
+        _log("!! 真实出网不通, 但没有可用于换线的测速候选")
+        return {"verdict": PROBE_FAIL, "route": before, "switched": False, "tried": 0}
+    _log(f"当前线路真实出网不通, 在测速候选里自动换线 (最多试 {len(cands)} 条)…")
+    saw_timeout = False
+    tried = 0
+    for nm in cands:
+        tried += 1
+        if not set_group("BEST", nm):
+            continue
+        set_group("PROXY", "BEST")
+        if delay:
+            time.sleep(delay)
+        v = _probe()
+        if v == PROBE_OK:
+            save_state({"route": nm, "manual": False,
+                        "route_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+            _log(f"✓ 已自动切换到可出网的线路: {nm[:44]}")
+            return {"verdict": PROBE_OK, "route": nm, "switched": True, "tried": tried}
+        if v == PROBE_TIMEOUT:
+            saw_timeout = True
+    if before:
+        set_group("BEST", before)
+        set_group("PROXY", "BEST")
+    if saw_timeout:
+        _log("候选线路探测超时 (未确定), 已保持原线路 —— 不能确定它们不可用")
+        return {"verdict": PROBE_TIMEOUT, "route": before, "switched": False, "tried": tried}
+    _log("!! 候选线路均未能通过真实出网检查, 已保持原线路")
+    return {"verdict": PROBE_FAIL, "route": before, "switched": False, "tried": tried}
+
+
+def failover_unreachable(max_try: int = 8, log_fn=None, delay: float = 0.2,
+                         probe=None, names: list[str] | None = None,
+                         rows: list[dict] | None = None) -> tuple[bool, str]:
+    """兼容旧签名: (是否已确认能出网, 线路名)。timeout 未确认 → False。"""
+    r = verify_exit_failover(max_try=max_try, log_fn=log_fn, delay=delay, probe=probe,
+                             names=names, rows=rows)
+    return (r["verdict"] == PROBE_OK), r["route"]
+
+
+def apply_select_mode(mode, log_fn=None, mount: bool = True) -> dict:
+    """切换选线模式: 持久化 + 用**最新一轮测速结果**按新模式重新选优并挂载。
+
+    这是"用户主动切换选线模式才会改线路"的入口 —— 后台下载测速自己不会动线路。
+    返回 {"mode", "label", "best", "route", "switched", "error"}。
+    """
+    _log = log_fn or log
+    raw = str(mode or "").strip().lower()
+    if raw not in SELECT_MODES:
+        return {"mode": get_select_mode(), "label": mode_label(), "best": "",
+                "route": current_route(), "switched": False,
+                "error": f"未知的选线模式: {mode!r} (可选 {SELECT_MODES})"}
+    m = set_select_mode(raw)
+    label = MODE_LABELS[m]
+    data, _b, rid = read_latest_result()
+    rows = data.get("results") or []
+    best = pick_best(rows, m)
+    if not best:
+        _log(f"选线模式: 「{label}」(还没有可用测速结果, 等测速后生效)")
+        return {"mode": m, "label": label, "best": "", "route": current_route(),
+                "switched": False, "error": None}
+    name = str(best["name"])
+    dg, dh = _as_delay(best.get("delay_G")), _as_delay(best.get("delay_H"))
+    save_state({"best": name, "best_tags": _tags_of(best),
+                "best_delay": dg if dg is not None else dh,
+                "best_delay_G": dg, "best_delay_H": dh,
+                "best_mbps": best.get("mbps", 0), "select_mode": m})
+    _log(f"选线模式已切换为「{label}」 → 选出的线路: {name[:44]}")
+    switched = False
+    if mount and core_running():
+        if current_route() == name:
+            if rid:
+                mark_mounted(str(data.get("updated_at") or ""), name, rid, manual=False)
+        else:
+            ok, got = mount_best(name)
+            if ok:
+                switched = True
+                if rid:
+                    mark_mounted(str(data.get("updated_at") or ""), got, rid, manual=False)
+                _log(f"✓ 已按「{label}」切换到: {got[:44]}")
+            else:
+                _log(f"!! 按「{label}」切换线路失败: {got[:44]} (核心未运行或 API 拒绝)")
+    return {"mode": m, "label": label, "best": name,
+            "route": name if switched or current_route() == name else current_route(),
+            "switched": switched, "error": None}
+
+
+# ---------------------------------------------------------------- 后台下载测速 (异步, 不影响当前线路)
+_speed_lock = threading.Lock()
+_speed_thread: threading.Thread | None = None
+_speed_cancel: threading.Event | None = None
+_speed_current: str = ""
+_speed_sink = None          # callable(result_id: str, summary: dict)
+
+
+def set_speed_sink(cb) -> None:
+    """GUI 注入回调: 后台下载测速结束/有结果时通知界面 (在后台线程里调用, 由调用方跨线程)。"""
+    global _speed_sink
+    _speed_sink = cb
+
+
+def speed_running() -> bool:
+    t = _speed_thread
+    return bool(t is not None and t.is_alive())
+
+
+def speed_current_id() -> str:
+    return _speed_current if speed_running() else ""
+
+
+def wait_speed(timeout: float = 20.0) -> bool:
+    """等后台下载测速结束 (测试 / 需要同步结果的场合用)。返回是否已结束。"""
+    t = _speed_thread
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    return not (t is not None and t.is_alive())
+
+
+def cancel_speed(wait: bool = True, timeout: float = 5.0) -> None:
+    """叫停后台下载测速 (新一轮测速开始 / 关闭窗口 / 取消时用)。"""
+    ev = _speed_cancel
+    if ev is not None:
+        ev.set()
+    t = _speed_thread
+    if wait and t is not None and t is not threading.current_thread():
+        t.join(timeout)
+
+
+def _current_result_id() -> str:
+    try:
+        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+        return str(data.get("result_id") or data.get("updated_at") or "")
+    except Exception:
+        return ""
+
+
+def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
+                    log_fn=None) -> dict:
+    """对**最新一轮**测速结果做下载速度实测 —— 只写速度字段, 不碰线路/BEST/PROXY。
+
+    * 只在延迟测速 + 挂载都完成之后跑 (run_test 里 spawn 成一个后台线程): 不阻塞连接可用;
+    * 每测一个节点前都确认"这一轮结果仍然是最新" —— 新一轮测速已开始就立刻收手,
+      绝不让旧任务把新结果/新线路覆盖掉;
+    * SPEEDTEST 组用完复原 (finally) —— 不影响 7890 的实际线路 (PROXY → BEST)。
+    返回 {"ok", "measured", "fastest", "fastest_mbps", "stale", "error", "result_id"}
+    """
+    _log = log_fn or log
+    try:
+        data = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {"ok": False, "measured": 0, "error": "没有测速结果"}
+    rid = str(data.get("result_id") or data.get("updated_at") or "")
+    if result_id and rid != str(result_id):
+        return {"ok": False, "measured": 0, "stale": True,
+                "error": "新一轮测速已开始, 放弃本轮下载测速"}
+    rows = data.get("results") or []
+    cands = pick_speed_candidates(rows, top)
+    if not cands:
+        return {"ok": False, "measured": 0, "error": "没有可测速的候选节点"}
+    st = load_state()
+    restore = str(st.get("route") or current_route() or "")
+    measured = 0
+    stale = False
+    try:
+        for r in cands:
+            if cancel is not None and cancel.is_set():
+                _log("!! 后台下载测速已取消, 已测到的速度保留")
+                break
+            if _current_result_id() != rid:
+                stale = True
+                _log("!! 新一轮测速已到, 本轮后台下载测速放弃 (不覆盖新结果)")
+                break
+            with CORE_LOCK:
+                if (cancel is not None and cancel.is_set()) or _current_result_id() != rid:
+                    if _current_result_id() != rid:
+                        stale = True
+                    break
+                sp = measure_download(r["name"])
+            # 只写速度字段, **不要覆盖 ok** (延迟测通就是 ok=True; 下载失败不代表节点不通)
+            r["mbps"] = sp.get("mbps", 0.0)
+            r["speed_ok"] = bool(sp.get("speed_ok"))
+            r["speed_error"] = sp.get("error")
+            r["speed_bytes"] = sp.get("bytes", 0)
+            measured += 1
+            _log(f"  [后台测速] {'✓' if sp.get('speed_ok') else '✗'} {r['name'][:36]:<38} "
+                 f"速度 {sp.get('mbps', 0)} Mbps"
+                 + (f"  ({sp.get('error')})" if sp.get("error") else ""))
+    finally:
+        # 测速组用完要复原 —— 否则 SPEEDTEST 组会停在最后一个测过的节点上。
+        if restore:
+            with CORE_LOCK:
+                try:
+                    if not set_group("SPEEDTEST", restore):
+                        _log(f"!! 测速组复原失败 (SPEEDTEST → {restore[:36]})")
+                except Exception:
+                    pass
+
+    if stale:
+        return {"ok": False, "measured": measured, "stale": True,
+                "error": "新一轮测速已开始, 本轮下载测速结果未写入"}
+    # 写回前再确认一次: 只有结果文件里**仍是这一轮**才合并写回
+    try:
+        fresh = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        fresh = None
+    if not fresh or str(fresh.get("result_id") or fresh.get("updated_at") or "") != rid:
+        return {"ok": False, "measured": measured, "stale": True,
+                "error": "新一轮测速已开始, 本轮下载测速结果未写入"}
+    by_key = {(str(r.get("id") or ""), str(r.get("name") or "")): r
+              for r in (fresh.get("results") or [])}
+    for r in rows:
+        tgt = by_key.get((str(r.get("id") or ""), str(r.get("name") or "")))
+        if tgt is None:
+            continue
+        for k in ("mbps", "speed_ok", "speed_error", "speed_bytes"):
+            tgt[k] = r.get(k)
+    fresh["speed_updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    _atomic_write_json(RESULT_FILE, fresh)
+    # state: 只有"本轮仍是最新"才更新 best_mbps; 绝不写 route/best
+    try:
+        st2 = load_state()
+        if str(st2.get("result_id") or "") == rid:
+            best_name = str(st2.get("best") or "")
+            bm = 0
+            for r in fresh.get("results") or []:
+                if str(r.get("name") or "") == best_name:
+                    bm = r.get("mbps") or 0
+                    break
+            save_state({"best_mbps": bm, "speed_at": fresh["speed_updated_at"]})
+    except Exception:
+        pass
+    fastest_name, fastest_mbps = "", 0.0
+    for r in rows:
+        m = r.get("mbps") or 0
+        if m > fastest_mbps:
+            fastest_name, fastest_mbps = r.get("name", ""), m
+    return {"ok": True, "measured": measured, "result_id": rid,
+            "fastest": fastest_name, "fastest_mbps": fastest_mbps, "stale": False,
+            "error": None}
+
+
+def spawn_speed_phase(result_id: str | None = None, top: int = 8, log_fn=None) -> bool:
+    """在后台线程给最新一轮结果测下载速度 (只填速度字段, 不动当前线路)。
+
+    单飞: 同一时间只跑一个后台测速线程; 同一轮已在测 → 返回 False;
+    新一轮结果已到 → 先让旧的收尾 (它自己也会因 result_id 不匹配而丢弃结果)。
+    """
+    global _speed_thread, _speed_cancel, _speed_current
+    rid = str(result_id or _current_result_id() or "")
+    if not rid:
+        return False
+    with _speed_lock:
+        old = _speed_thread
+        if old is not None and old.is_alive():
+            if _speed_current == rid:
+                return False
+            if _speed_cancel is not None:
+                _speed_cancel.set()
+            old.join(3.0)
+        ev = threading.Event()
+        _speed_cancel = ev
+        _speed_current = rid
+
+        def _run():
+            global _speed_thread
+            summary = {}
+            try:
+                summary = run_speed_phase(rid, top=top, cancel=ev, log_fn=log_fn)
+            except Exception as e:
+                summary = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            finally:
+                with _speed_lock:
+                    if _speed_thread is threading.current_thread():
+                        _speed_thread = None
+                cb = _speed_sink
+                if cb is not None:
+                    try:
+                        cb(rid, summary)
+                    except Exception:
+                        pass
+
+        t = threading.Thread(target=_run, daemon=True, name="speed-phase")
+        _speed_thread = t
+        t.start()
+        return True
+
+
 def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
              top: int = 8, do_speed: bool = True, alive_only: bool = False,
-             progress=None, cancel=None, log_fn=None, mount: bool = True) -> dict:
+             progress=None, cancel=None, log_fn=None, mount: bool = True,
+             verify_exit: bool = False, async_speed: bool = True,
+             select_mode: str | None = None) -> dict:
     """一次完整的测速流程, 可从 GUI 调 (线程内)。
+
+    顺序 (新策略): 延迟测速 → 按选线模式选最优 (默认「延迟最低」) → 立刻挂载 →
+    真实出网复核 (三态) → 下载测速放到**后台线程** (只记录速度, 不阻塞连接/UI,
+    也不影响当前线路)。async_speed=False 时在该线程里同步做下载测速 (CLI/测试用)。
 
     progress(done, total, alive) 阶段回调; log_fn(str) 替代内置 log。
     mount=True (默认) 表示测完立刻把**本轮**的最优线路挂载到 BEST/PROXY 组 ——
     新一轮结果永远顶替上一轮, 不用管上一轮挂的是哪条。
+    verify_exit=True (手动测速时用): 挂载后复核 7890 真实出网 (三态: ok/fail/timeout);
+    只有**确定不通**才在本轮候选里自动换线, 超时视为未确定 (不换线)。
     返回 {"ok": bool, "summary": dict, "error": str|None}。
 
     整个流程持有 CORE_LOCK —— 手动测速和定时测速并发时会互相覆盖
     config.yaml / BEST 组 / SPEEDTEST 组, 测出对方的节点速度。
     """
     _log = log_fn or log
+    # 新一轮开始: 先把上一轮还在后台跑的下载测速叫停 (它自己也会因 result_id
+    # 不匹配而丢弃结果 —— 双保险, 不让旧任务盖掉新结果/新线路)。
+    cancel_speed(wait=True, timeout=3.0)
 
     with CORE_LOCK:
         proxies = load_proxies()
@@ -534,49 +949,15 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
                 stop_core()
             return {"ok": True, "summary": alive, "error": None}
 
-        top_rows = pick_speed_candidates(results, top)
-        if do_speed:
-            _log(f"== 阶段2: 下载速度实测 (前 {len(top_rows)} 个) ==")
-            try:
-                for i, r in enumerate(top_rows):
-                    if cancel is not None and cancel.is_set():
-                        _log("!! 下载测速阶段已取消, 保留原有线路")
-                        return {"ok": False, "summary": {}, "error": "已取消", "cancelled": True}
-                    sp = measure_download(r["name"])
-                    # 只写速度相关字段, **不要覆盖 ok** —— 延迟测通就是 ok=True,
-                    # 下载测速失败不代表这个节点不通。旧代码 r.update(sp) 把 ok 改成
-                    # False, 导致"保留上次好结果"的判断被低估。
-                    r["mbps"] = sp.get("mbps", 0.0)
-                    r["speed_ok"] = bool(sp.get("speed_ok"))
-                    r["speed_error"] = sp.get("error")
-                    r["speed_bytes"] = sp.get("bytes", 0)
-                    tg = "/".join(_tags_of(r))
-                    _log(f"  {'✓' if sp.get('speed_ok') else '✗'} [{tg:<4}] {r['name'][:36]:<38} "
-                         f"G {r['delay_G'] or '-'}ms  H {r['delay_H'] or '-'}ms  "
-                         f"速度 {sp.get('mbps', 0)} Mbps" + (f"  ({sp.get('error')})" if sp.get("error") else ""))
-                    if progress:
-                        progress(len(names) * 2 + i + 1, len(names) * 2 + len(top_rows), ok_g + ok_h)
-            finally:
-                # 测速组用完要复原 —— 否则 SPEEDTEST 组会停在最后一个测过的节点上,
-                # 任何走 7891 端口的东西都会意外走那条线路。
-                # 放在 finally 里: 取消/异常时也要复原, 否则用户取消一次测速,
-                # 测速端口就永久留在某个测过的节点上。
-                # 复原目标是**实际生效的线路** (state["route"]), 不是 best ——
-                # 用户手动换过线路时复原到 best 会把用户线路顶掉。
-                valid = {p["name"] for p in proxies}
-                restore = (cur_best if cur_best in valid
-                           else (top_rows[0]["name"] if top_rows else ""))
-                if restore:
-                    if not set_group("SPEEDTEST", restore):
-                        _log(f"!! 测速组复原失败 (SPEEDTEST → {restore[:36]})")
-                    else:
-                        _log(f"测速组已复原: SPEEDTEST → {restore[:36]}")
-
-        best = pick_best(results)
+        # 选线: 按当前选线模式 (默认 延迟最低) 从本轮结果里选最优 —— 不再用下载速度选。
+        # 选完立刻挂载 → 连接可用; 下载速度等挂载之后再异步测 (只记录, 不影响线路)。
+        mode = normalize_select_mode(select_mode if select_mode is not None else get_select_mode())
+        best = pick_best(results, mode)
         if not best:
             return {"ok": False, "summary": {}, "error": "未选出可用线路"}
-        _log(f"== 最优线路: {best['name']}  标签 {'/'.join(_tags_of(best))}  "
-             f"G {best['delay_G'] or '-'}ms  H {best['delay_H'] or '-'}ms  速度 {best.get('mbps', 0)} Mbps ==")
+        _log(f"== 最优线路(按「{MODE_LABELS[mode]}」): {best['name']}  "
+             f"标签 {'/'.join(_tags_of(best))}  "
+             f"G {best['delay_G'] or '-'}ms  H {best['delay_H'] or '-'}ms ==")
 
         # 切到最优线路: 先保证核心在跑, 再切组; 失败要如实报错, 不能静默吞掉
         mounted = False
@@ -612,6 +993,9 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
             "ok_h": ok_h,
             "ok_both": ok_both,
             "total": len(names),
+            # 选线模式 + 本轮结果标识 (后台下载测速靠 result_id 判断"本轮还是不是最新")
+            "select_mode": mode,
+            "result_id": rid,
             # 记下本轮测速时间: 调度器靠它判断"要不要再测", 不记的话启动后 30 秒
             # 就会把刚做过的测速再来一遍。
             "auto_last_test": time.time(),
@@ -620,7 +1004,7 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
         _atomic_write_json(RESULT_FILE, {
             "updated_at": now, "result_id": rid, "total": len(names),
             "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both, "best": best,
-            "results": results,
+            "select_mode": mode, "results": results,
         })
         _atomic_write_json(BEST_FILE, {
             "name": best["name"], "tags": _tags_of(best),
@@ -635,6 +1019,50 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
         elif mount:
             # 挂载失败了: 也不标记, 让启动流程 / 下次「重新测速」再试一次
             save_state({"mounted_best_at": "", "mounted_result_id": ""})
+
+        # 真实出网复核 (三态 ok / fail / timeout): 上面测出的"最优"只是 API 延迟口径;
+        # 7890 实际出网是否通要单独探。**只有确定不通才换线**, 超时视为"未确定"。
+        exit_verdict = None
+        exit_ok = None
+        route_name = best["name"]
+        if mounted and verify_exit:
+            try:
+                r_exit = verify_exit_failover(log_fn=_log, delay=0.2, names=None)
+                exit_verdict = r_exit["verdict"]
+                exit_ok = (exit_verdict == PROBE_OK)
+                if exit_verdict == PROBE_TIMEOUT:
+                    _log("出网探测超时 (未确定): 不能判定为不可达, 保持当前线路")
+                elif exit_verdict == PROBE_OK and r_exit.get("switched"):
+                    route_name = r_exit["route"]
+                    _log(f"真实出网复核: 测速最优 {best['name'][:32]} 不可达, "
+                         f"已换到 {route_name[:32]}")
+                    # 换线后"这一轮结果已挂载"仍成立 (route 已对齐可出网候选);
+                    # mounted_result_id 保持为 rid, 下次启动不会又切回测速最优。
+                    mark_mounted(now, route_name, rid, manual=False)
+                elif exit_verdict == PROBE_FAIL:
+                    _log("!! 测速选出的最优线路真实出网不通, 候选线路也没能出网")
+            except Exception as e:
+                _log(f"!! 真实出网复核失败: {type(e).__name__}: {e}")
+
+        # 阶段3: 下载测速 —— 连接已经可用 (线路已挂载) 之后才做。
+        # 异步 (默认): 放到后台线程, 不阻塞返回 / UI / 连接; 只写速度字段, 不影响线路。
+        speed_pending = False
+        speed_info = None
+        if do_speed and not alive_only and (core_was_running or mounted):
+            if async_speed:
+                speed_pending = spawn_speed_phase(rid, top=top, log_fn=_log)
+                if speed_pending:
+                    _log("== 阶段3: 下载速度测速已在后台开始 "
+                         "(不阻塞连接/界面, 不影响当前线路; 结果只用于展示与「下载最快」模式) ==")
+            else:
+                _log(f"== 阶段3: 下载速度实测 (前 {top} 个候选) ==")
+                speed_info = run_speed_phase(rid, top=top, cancel=cancel, log_fn=_log)
+                if speed_info.get("ok"):
+                    _log(f"下载测速完成: 最快 {str(speed_info.get('fastest', ''))[:36]} "
+                         f"{speed_info.get('fastest_mbps', 0)} Mbps")
+                elif speed_info.get("error"):
+                    _log(f"下载测速: {speed_info.get('error')}")
+
         # mount=False (定时测速, 核心没跑): **不能停核心** —— 用户可能正在用。
         # 但如果核心本来就没在跑, 而我们为了测速把它拉起来了, 就该收回去:
         # 否则"用户关了代理"会被测速流程复活成"代理开着"。
@@ -644,7 +1072,11 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
         _log(f"已保存: {BEST_FILE} / {RESULT_FILE} / {SITE_TAGS_FILE}")
         return {"ok": True, "summary": {"best": best["name"], "total": len(names),
                                         "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both,
-                                        "mounted": mounted},
+                                        "mounted": mounted, "route": route_name,
+                                        "exit_ok": exit_ok, "exit_verdict": exit_verdict,
+                                        "select_mode": mode, "result_id": rid,
+                                        "speed_pending": speed_pending,
+                                        "speed": speed_info},
                 "error": None}
 
 
