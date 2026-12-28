@@ -521,6 +521,24 @@ class SettingsDialog(BasePopupDialog):
         self.btn_edge.setStyleSheet(self.btn_shortcut.styleSheet())
         self.body_layout.addWidget(self.btn_edge)
 
+        # 软件内更新: 版本信息行 + 覆盖安装按钮 (数据来自 cmd_update_status, 不写死)
+        row_upd = QFrame()
+        row_upd.setStyleSheet(f"background: {t['bg_soft']}; border-radius: 12px;")
+        ul = QHBoxLayout(row_upd)
+        ul.setContentsMargins(12, 8, 12, 8)
+        self.lbl_version = QLabel("版本: —")
+        self.lbl_version.setStyleSheet(
+            f"color: {t['text_sub']}; font-size: 11px; font-weight: 600;")
+        self.btn_install = QPushButton("安装/更新")
+        self.btn_install.setFixedSize(84, 24)
+        self.btn_install.setCursor(Qt.PointingHandCursor)
+        self.btn_install.setToolTip("把当前版本覆盖安装到用户目录\n(数据/配置保留, 快捷方式不用重建)")
+        self.btn_install.clicked.connect(self.backend.cmd_install_update)
+        ul.addWidget(self.lbl_version)
+        ul.addStretch()
+        ul.addWidget(self.btn_install)
+        self.body_layout.addWidget(row_upd)
+
         self.lbl_info = QLabel("")
         self.lbl_info.setWordWrap(True)
         self.lbl_info.setStyleSheet(f"color: {t['text_sub']}; font-size: 10.5px;")
@@ -568,6 +586,17 @@ class SettingsDialog(BasePopupDialog):
             ("核心: 运行中" if core.get("running") else "核心: 未启动")
             + (f"\n当前线路: {core.get('route')}" if core.get("route") else "")
             + (f"\n{core.get('stats_text')}" if core.get("stats_text") else ""))
+        # 版本行: 运行版本 = 安装版本 (或源码) → 灰色; 有更新/未安装 → 主色提醒
+        u = self.backend.cmd_update_status()
+        rv, iv = u.get("running") or "dev", u.get("installed") or "未安装"
+        if u.get("needs_install") or u.get("update_available"):
+            self.lbl_version.setText(f"版本: {rv} (安装目录: {iv})")
+            self.lbl_version.setStyleSheet(
+                f"color: {t['primary']}; font-size: 11px; font-weight: 700;")
+        else:
+            self.lbl_version.setText(f"版本: {rv} ✓")
+            self.lbl_version.setStyleSheet(
+                f"color: {t['text_sub']}; font-size: 11px; font-weight: 600;")
 
 
 # ---------------------------------------------------------------- 软件盒子弹窗

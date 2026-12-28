@@ -161,6 +161,8 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | `cmd_add_app(name, exe) -> bool` | 添加程序到软件盒子（按文件名自动识别浏览器 → `smart_tools.add_app`） | exe 不存在 → `msg` + False |
 | `cmd_remove_app(exe)` | 从软件盒子移除程序（默认浏览器下次会自动回来） | |
 | `cmd_launch_app(exe)` | 从软件盒子走代理启动指定程序（与 `cmd_launch_browser` 同一套防连点/前置检查） | |
+| `cmd_update_status() -> dict` | 版本信息：`running`（运行版本）/`installed`（安装目录版本）/`needs_install`/`update_available`/`install_dir` | 设置弹窗版本行 |
+| `cmd_install_update()` | 软件内更新：把当前运行的完整文件覆盖安装到 %LOCALAPPDATA%\Programs\windoworld（output/runtime 用户数据保留） | 源码运行 → `msg`「开发模式无需安装」 |
 | `cmd_autostart(on)` | 开机自启 | `app_launcher.apply_actions(autostart=)` |
 | `cmd_make_shortcut()` | 创建桌面 + 开始菜单快捷方式 | |
 | `cmd_add_custom_routes(text) -> (added, failed)` | 粘贴 URI/订阅 → `proxy_common.add_custom_routes` | 同步返回计数 |

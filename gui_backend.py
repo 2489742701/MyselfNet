@@ -866,6 +866,45 @@ class Backend:
             self._log(f"!! 添加自定义线路失败: {type(e).__name__}: {e}")
             return 0, 0
 
+    # ------------------------------------------------------------ 命令: 版本 / 软件内更新 (覆盖安装)
+    def cmd_update_status(self) -> dict:
+        """版本信息 (settings 弹窗显示): 运行版本 / 安装目录版本 / 是否需要安装或更新。"""
+        try:
+            iv = app_launcher.installed_version()
+            rv = app_launcher.running_version()
+            return {
+                "running": rv,
+                "installed": iv,
+                "install_dir": str(app_launcher.install_dir()),
+                "needs_install": bool(app_launcher.needs_install()),
+                "update_available": bool(app_launcher.update_available()),
+            }
+        except Exception as e:
+            self._log(f"!! 读取版本信息失败: {type(e).__name__}: {e}")
+            return {"running": "", "installed": "", "install_dir": "",
+                    "needs_install": False, "update_available": False}
+
+    def cmd_install_update(self) -> None:
+        """软件内更新: 把当前运行版本的完整文件覆盖安装到 %LOCALAPPDATA%。
+
+        frozen 版: 直接跑 (复制退路见 app_launcher._copy_file/_copy_tree);
+        源码版: 没什么可装的, 只提示 (防止测试/开发时误把源码目录当构建目录)。
+        安装完成后安装版已更新, 下次从安装目录/快捷方式启动就是新版本。
+        """
+        if not app_launcher.is_frozen():
+            self._emit("msg", "开发模式无需安装 (源码直接运行)")
+            return
+
+        def work():
+            exe = app_launcher.install()
+            self._log(f"✓ 已覆盖安装/更新到: {exe}")
+            self._log("正在运行的还是旧副本; 从桌面/开始菜单快捷方式重新打开即为新版本")
+            self._emit("msg", "安装完成 ✓\n请从桌面快捷方式重新打开程序")
+            self._emit("status")
+
+        self._run_async("安装更新中…", work, "backend-install-update",
+                        on_error="!! 安装/更新失败: {what}")
+
     # ------------------------------------------------------------ 命令: 软件盒子 (apps.json 管理 + 走代理启动)
     def cmd_apps(self) -> list[dict]:
         """软件盒子列表 (smart_tools.load_apps: 默认 Edge/Chrome + 用户自己加的)。"""

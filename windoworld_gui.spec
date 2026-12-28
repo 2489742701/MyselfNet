@@ -38,12 +38,24 @@ def _own_openssl_dlls():
 
 block_cipher = None
 
+# ---------------------------------------------------------------- version.txt (应用版本落盘)
+# app_launcher.APP_VERSION 是唯一版本来源; 打包时写到构建目录, 安装/覆盖更新时
+# 随文件一起落到安装目录 → settings 里能显示版本, update_available() 据此比较。
+from app_launcher import APP_VERSION as _APP_VERSION
+import pathlib as _pathlib
+_version_txt = _pathlib.Path('version.txt')
+try:
+    _version_txt.write_text(_APP_VERSION, encoding='utf-8')
+except OSError:
+    pass
+
 a = Analysis(
     ['windoworld_gui.py'],
     pathex=['.'],
     binaries=_own_openssl_dlls(),
     datas=[
         ('assets/windoworld.ico', 'assets'),
+        (str(_version_txt.resolve()), '.'),
     ],
     hiddenimports=[
         'proxy_common', 'proxy_test', 'proxy_on', 'proxy_off',

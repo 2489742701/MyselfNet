@@ -31,6 +31,11 @@ from pathlib import Path
 
 APP_NAME = "windoworld"
 APP_TITLE = "windoworld 代理管家"
+# 应用版本号 (发新版本时手动 +1)。打包时 windoworld_gui.spec 会把它写进构建目录的
+# version.txt, 安装/更新时随文件一起落到安装目录 —— 这样「运行中的版本」和
+# 「安装目录里的版本」都有据可查 (settings 里显示, 也用于更新提示)。
+APP_VERSION = "1.4.0"
+VERSION_FILE = "version.txt"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 CREATE_NO_WINDOW = 0x08000000
 # 同一个 Run 键下 CLI 版的自启项; 两个版本同时自启会各起一个进程抢同一个 mihomo 核心
@@ -66,14 +71,25 @@ def install() -> Path:
     """把当前打包目录复制到 %LOCALAPPDATA%\\Programs\\windoworld。"""
     if not is_frozen():
         raise RuntimeError("源码运行时不需要安装, 直接运行 python proxy_gui.py 即可")
-    src = app_root()
+    exe = _install_from(app_root())
+    return exe
+
+
+def _install_from(src_root: Path) -> Path:
+    """install()/update_from() 的共同实现: 把 src_root 覆盖复制到安装目录。
+
+    USER_DATA (output/runtime) 是运行数据, 升级/覆盖安装永不覆盖 —— 用户数据安全。
+    覆盖完成后写 version.txt (APP_VERSION), settings 里据此显示版本与更新提示。
+    """
     dst = install_dir()
     exe = dst / f"{APP_NAME}.exe"
-    if src.resolve() == dst.resolve():
+    if src_root.resolve() == dst.resolve():
         return exe
+    if not (src_root / f"{APP_NAME}.exe").exists():
+        raise RuntimeError(f"所选目录不是 {APP_NAME} 的构建目录 (缺 {APP_NAME}.exe): {src_root}")
     dst.mkdir(parents=True, exist_ok=True)
     try:
-        for item in src.iterdir():
+        for item in src_root.iterdir():
             target = dst / item.name
             if item.is_dir():
                 if item.name in USER_DATA and target.exists():
@@ -83,7 +99,62 @@ def install() -> Path:
                 _copy_file(item, target)
     finally:
         _cleanup_stale(dst)
+    _write_version_file(dst)
     return exe
+
+
+def _write_version_file(root: Path) -> None:
+    """把 APP_VERSION 写到 root\version.txt (打包目录与安装目录各一份)。"""
+    try:
+        (root / VERSION_FILE).write_text(APP_VERSION, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def installed_version() -> str:
+    """安装目录里的版本号 (读不到 = 未安装或旧版无版本文件, 返回空串)。"""
+    try:
+        return (install_dir() / VERSION_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def running_version() -> str:
+    """当前运行中的版本号 (frozen 读运行目录的 version.txt; 源码运行 = APP_VERSION)。"""
+    if not is_frozen():
+        return APP_VERSION
+    try:
+        return (app_root() / VERSION_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return APP_VERSION
+
+
+def _version_tuple(v: str) -> tuple:
+    """"1.4.0" → (1, 4, 0); 解析失败当 (0,) (最旧)。"""
+    try:
+        return tuple(int(x) for x in v.strip().split("."))
+    except ValueError:
+        return (0,)
+
+
+def update_available() -> bool:
+    """运行中的版本比安装目录的新 → 提示「安装/更新」覆盖 (needs_install 的补充)。
+
+    needs_install 只比较 exe 路径 (从下载目录跑新构建才触发); 这个函数补上
+    「安装版已在跑, 但新构建已 --install / 将来自动下载更新」的场景。
+    """
+    iv, rv = installed_version(), running_version()
+    return bool(iv and rv and _version_tuple(rv) > _version_tuple(iv))
+
+
+def update_from(new_root: Path) -> Path:
+    """软件内更新/覆盖安装: 把新构建目录复制到安装目录 (复用 install() 的全部退路)。
+
+    与 install() 的区别: install() 只在 needs_install() 时被 apply_actions 顺手执行
+    (从下载目录跑新构建的场景); update_from 是显式的「现在就覆盖」入口 ——
+    支持任意新构建目录 (打包产物 / 将来自动下载的更新包解压目录)。
+    """
+    return _install_from(Path(new_root))
 
 
 # 安装时的重试次数与间隔: 杀软扫描 / 运行中的旧版本会短暂独占文件
