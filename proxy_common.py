@@ -59,6 +59,9 @@ ALIVE_FILE = ROOT / "output" / "alive_nodes.json"
 URI_CACHE = RUNTIME / "uri_proxies.json"
 CUSTOM_FILE = RUNTIME / "custom_routes.json"
 DEAD_FILE = RUNTIME / "dead_nodes.json"
+# 测速断点缓存: 一轮延迟测速被取消时, 已测过的节点结果先存这里 (带 result_id)。
+# 正式结果落盘后即删除。用途: 用户中途关掉程序, 下次测速自动从已测进度继续。
+PARTIAL_FILE = RUNTIME / "speedtest_partial.json"
 REPORT_FILE = ROOT / "output" / "report.json"
 # 核心鉴权密钥的旁路副本: state.json 万一损坏 (解析失败), 密钥还能从这里恢复。
 # 少了它, 状态文件一坏 → 密钥丢失 → 核心 API 401 → 再也连不上。
@@ -437,6 +440,28 @@ def api_put(path: str, payload: dict, timeout: float = 5) -> requests.Response:
             r = requests.put(api_base() + path, headers={"Authorization": f"Bearer {st['secret']}"},
                              json=payload, timeout=timeout, proxies=_no_proxy())
     return r
+
+
+def traffic_snapshot() -> dict | None:
+    """读 mihomo /traffic 的**一次采样**: 当前上行/下行速度 (bytes/s)。
+
+    /traffic 是长连接流式接口, 流着读会占死一个连接 —— 这里只取第一行就断开,
+    语义是"此刻瞬时速率", 由调用方 (GUI 轮询) 自己算累计/均值。
+    核心没在跑 / API 不可达 → None (调用方显示 --)。
+    """
+    try:
+        with requests.get(api_base() + "/traffic", headers=_auth_header(),
+                          timeout=3, proxies=_no_proxy(), stream=True) as r:
+            if r.status_code != 200:
+                return None
+            line = r.raw.readline() if hasattr(r, "raw") else next(r.iter_lines(), None)
+            if isinstance(line, bytes):
+                line = line.decode("utf-8", "replace")
+            import json as _json
+            d = _json.loads(line)
+            return {"up": int(d.get("up", 0)), "down": int(d.get("down", 0))}
+    except Exception:
+        return None
 
 
 # ---------------------------------------------------------------- 核心

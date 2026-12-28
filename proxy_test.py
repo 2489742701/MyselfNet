@@ -32,7 +32,7 @@ import requests
 
 from proxy_common import (
     ALIVE_FILE, BEST_FILE, CORE_LOCK, GOOGLE_TEST_URL, GITHUB_TEST_URL, MIXED_PORT,
-    RESULT_FILE, SITE_TAGS_FILE, SPEEDTEST_PORT, SPEED_TEST_URL, TEST_SITES,
+    PARTIAL_FILE, RESULT_FILE, SITE_TAGS_FILE, SPEEDTEST_PORT, SPEED_TEST_URL, TEST_SITES,
     apply_config, as_delay, check_github_via_proxy, check_google_via_proxy, core_running,
     current_best, current_route, delay_test,
     group_now, load_proxies, load_state, log, mark_mounted, mount_best,
@@ -157,9 +157,18 @@ def test_delay_batch(names: list[str], workers: int, timeout_ms: int,
     return results_list
 
 
+FAST_WORKERS = 128     # GUI 并发上限: 现代带宽下 128 并发把全量测速从 ~5 分钟压到 ~1 分钟
+                       # (mihomo 每个 API 调用都是本地 HTTP, CPU/端口开销可承受;
+                       #  太高反而让 mihomo 自己排队, 超时误判增多 —— 128 是实测甜点)
+
+
 def measure_download(name: str, timeout: float = 10.0, max_bytes: int = 2 * 1024 * 1024,
-                     max_seconds: float = 6.0) -> dict:
-    """经 SPEEDTEST 端口对指定节点做下载测速, 返回 {speed_ok, mbps, bytes, seconds}。"""
+                     max_seconds: float = 6.0, progress=None) -> dict:
+    """经 SPEEDTEST 端口对指定节点做下载测速, 返回 {speed_ok, mbps, bytes, seconds}。
+
+    progress(bytes_now, max_bytes): 下载过程中的实时进度回调 (供仪表盘动画),
+    每 256KB 回调一次 —— 每个 chunk 都发会淹没 UI 线程。
+    """
     if not set_group("SPEEDTEST", name):
         return {"speed_ok": False, "mbps": 0.0, "bytes": 0, "seconds": 0.0, "error": "切换节点失败"}
     proxies = {"http": f"http://127.0.0.1:{SPEEDTEST_PORT}", "https": f"http://127.0.0.1:{SPEEDTEST_PORT}"}
@@ -172,6 +181,8 @@ def measure_download(name: str, timeout: float = 10.0, max_bytes: int = 2 * 1024
                         "error": f"HTTP {r.status_code}"}
             for chunk in r.iter_content(65536):
                 total += len(chunk)
+                if progress is not None and total % (256 * 1024) < 65536:
+                    progress(total, max_bytes)
                 if total >= max_bytes or time.time() - t0 >= max_seconds:
                     break
     except Exception as e:
@@ -658,13 +669,15 @@ def _current_result_id() -> str:
 
 
 def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
-                    log_fn=None) -> dict:
+                    log_fn=None, progress=None) -> dict:
     """对**最新一轮**测速结果做下载速度实测 —— 只写速度字段, 不碰线路/BEST/PROXY。
 
     * 只在延迟测速 + 挂载都完成之后跑 (run_test 里 spawn 成一个后台线程): 不阻塞连接可用;
     * 每测一个节点前都确认"这一轮结果仍然是最新" —— 新一轮测速已开始就立刻收手,
       绝不让旧任务把新结果/新线路覆盖掉;
     * SPEEDTEST 组用完复原 (finally) —— 不影响 7890 的实际线路 (PROXY → BEST)。
+    progress(i, total, name, mbps): 每测完一个节点回调 (i/total + 实时单节点速度,
+    measure_download 的字节进度也在其中通过 mbps=负数? 不 —— 单独用 speedprog 事件)。
     返回 {"ok", "measured", "fastest", "fastest_mbps", "stale", "error", "result_id"}
     """
     _log = log_fn or log
@@ -685,7 +698,7 @@ def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
     measured = 0
     stale = False
     try:
-        for r in cands:
+        for i, r in enumerate(cands):
             if cancel is not None and cancel.is_set():
                 _log("!! 后台下载测速已取消, 已测到的速度保留")
                 break
@@ -698,14 +711,18 @@ def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
                     if _current_result_id() != rid:
                         stale = True
                     break
-                sp = measure_download(r["name"])
+                sp = measure_download(r["name"], progress=lambda b, m, _n=r["name"]:
+                                      (progress or (lambda *a: None))(b, m, _n))
             # 只写速度字段, **不要覆盖 ok** (延迟测通就是 ok=True; 下载失败不代表节点不通)
             r["mbps"] = sp.get("mbps", 0.0)
             r["speed_ok"] = bool(sp.get("speed_ok"))
             r["speed_error"] = sp.get("error")
             r["speed_bytes"] = sp.get("bytes", 0)
             measured += 1
-            _log(f"  [后台测速] {'✓' if sp.get('speed_ok') else '✗'} {r['name'][:36]:<38} "
+            if progress is not None:
+                progress(-1, len(cands), r["name"])   # -1 = 该节点测完
+            _log(f"  [后台测速] ({measured}/{len(cands)}) "
+                 f"{'✓' if sp.get('speed_ok') else '✗'} {r['name'][:36]:<38} "
                  f"速度 {sp.get('mbps', 0)} Mbps"
                  + (f"  ({sp.get('error')})" if sp.get("error") else ""))
     finally:
@@ -762,11 +779,13 @@ def run_speed_phase(result_id: str | None = None, top: int = 8, cancel=None,
             "error": None}
 
 
-def spawn_speed_phase(result_id: str | None = None, top: int = 8, log_fn=None) -> bool:
+def spawn_speed_phase(result_id: str | None = None, top: int = 8, log_fn=None,
+                      progress=None) -> bool:
     """在后台线程给最新一轮结果测下载速度 (只填速度字段, 不动当前线路)。
 
     单飞: 同一时间只跑一个后台测速线程; 同一轮已在测 → 返回 False;
     新一轮结果已到 → 先让旧的收尾 (它自己也会因 result_id 不匹配而丢弃结果)。
+    progress(bytes, max_bytes, name): 实时进度回调 (在后台线程里被调, 调用方自己跨线程)。
     """
     global _speed_thread, _speed_cancel, _speed_current
     rid = str(result_id or _current_result_id() or "")
@@ -788,7 +807,8 @@ def spawn_speed_phase(result_id: str | None = None, top: int = 8, log_fn=None) -
             global _speed_thread
             summary = {}
             try:
-                summary = run_speed_phase(rid, top=top, cancel=ev, log_fn=log_fn)
+                summary = run_speed_phase(rid, top=top, cancel=ev, log_fn=log_fn,
+                                          progress=progress)
             except Exception as e:
                 summary = {"ok": False, "error": f"{type(e).__name__}: {e}"}
             finally:
@@ -808,18 +828,19 @@ def spawn_speed_phase(result_id: str | None = None, top: int = 8, log_fn=None) -
         return True
 
 
-def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
+def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000,
              top: int = 8, do_speed: bool = True, alive_only: bool = False,
              progress=None, cancel=None, log_fn=None, mount: bool = True,
              verify_exit: bool = False, async_speed: bool = True,
-             select_mode: str | None = None) -> dict:
+             select_mode: str | None = None, speed_progress=None) -> dict:
     """一次完整的测速流程, 可从 GUI 调 (线程内)。
 
     顺序 (新策略): 延迟测速 → 按选线模式选最优 (默认「延迟最低」) → 立刻挂载 →
     真实出网复核 (三态) → 下载测速放到**后台线程** (只记录速度, 不阻塞连接/UI,
     也不影响当前线路)。async_speed=False 时在该线程里同步做下载测速 (CLI/测试用)。
 
-    progress(done, total, alive) 阶段回调; log_fn(str) 替代内置 log。
+    progress(done, total, alive) 阶段回调; log_fn(str) 替代内置 log;
+    speed_progress(bytes, max_bytes, name) 下载测速实时进度 (异步模式下传给后台线程)。
     mount=True (默认) 表示测完立刻把**本轮**的最优线路挂载到 BEST/PROXY 组 ——
     新一轮结果永远顶替上一轮, 不用管上一轮挂的是哪条。
     verify_exit=True (手动测速时用): 挂载后复核 7890 真实出网 (三态: ok/fail/timeout);
@@ -833,6 +854,10 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
     # 新一轮开始: 先把上一轮还在后台跑的下载测速叫停 (它自己也会因 result_id
     # 不匹配而丢弃结果 —— 双保险, 不让旧任务盖掉新结果/新线路)。
     cancel_speed(wait=True, timeout=3.0)
+
+    # 本轮标识要**在测速前**生成: 中途取消时按它把已测部分存进 PARTIAL_FILE,
+    # 下次用同一个 rid 续测 (测速结束写入正式结果后, PARTIAL_FILE 就删了)。
+    rid = f"{time.time():.6f}"
 
     with CORE_LOCK:
         proxies = load_proxies()
@@ -862,8 +887,35 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
         t0 = time.time()
         _log("== 阶段1: Google / GitHub 双站点延迟测试 ==")
         idents = {p["name"]: proxy_identity(p) for p in proxies}
-        results = test_delay_batch(names, workers, timeout_ms, progress=progress, cancel=cancel,
+
+        # ---- 断点续测: 上一轮被取消时, 已测过的节点结果还在 PARTIAL_FILE 里。
+        # 直接把它们的延迟结果带进来, 只测没测过的 —— 用户中途关掉再打开,
+        # 不用从 0% 重新开始 (结果文件本身不能当缓存: 只有取消时才写它)。
+        cached: dict[str, dict] = {}
+        try:
+            partial = json.loads(PARTIAL_FILE.read_text(encoding="utf-8"))
+            if str(partial.get("result_id") or "") == rid and not cancel.is_set():
+                cached = {str(r.get("name") or ""): r
+                          for r in (partial.get("results") or []) if r.get("tested")}
+                if cached:
+                    _log(f"发现上次未完成的测速缓存: {len(cached)} 个节点已测过, 本次跳过它们")
+        except Exception:
+            cached = {}
+        todo = [n for n in names if n not in cached]
+        if cancel is not None and cancel.is_set():
+            todo = list(names)          # 这次本来就是取消语义, 缓存没意义
+            cached = {}
+        if cached and not todo:
+            _log("全部节点都有缓存, 直接沿用上次结果")
+        results = test_delay_batch(todo, workers, timeout_ms, progress=progress, cancel=cancel,
                                    identities=idents)
+        # 把缓存结果并进来 (只并没被本轮覆盖的 —— 名字相同的本轮结果优先)
+        for n, cr in cached.items():
+            if n not in todo and n not in {r["name"] for r in results}:
+                cr = dict(cr)
+                cr["cached"] = True
+                results.append(cr)
+        results.sort(key=lambda r: names.index(r["name"]) if r["name"] in names else 10 ** 9)
         ok_g = sum(1 for r in results if _as_delay(r.get("delay_G")) is not None)
         ok_h = sum(1 for r in results if _as_delay(r.get("delay_H")) is not None)
         ok_both = sum(1 for r in results if len(_tags_of(r)) == 2)
@@ -874,6 +926,14 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
         # 否则用户看到"已取消", 实际线路已经被切了、历史结果也毁了。
         if cancel is not None and cancel.is_set():
             _log("!! 已取消: 本轮结果不写入, 保留原有线路与测速结果")
+            # 断点缓存: 把已测过的节点结果存下来 (同一个 rid), 下次测速自动续上 ——
+            # 用户中途关掉/取消后不用从 0% 重新测。缓存不写失效表/历史结果, 无副作用。
+            tested = [r for r in results if r.get("tested")]
+            if tested:
+                _atomic_write_json(PARTIAL_FILE, {
+                    "result_id": rid, "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "total": len(names), "tested": len(tested), "results": tested})
+                _log(f"(已缓存 {len(tested)} 个节点的测速进度, 下次测速将从这里继续)")
             if not core_was_running:
                 # 是我们把核心拉起来的 → 收回去, 别让"已取消"留下一个
                 # 明明没在用的代理核心在后台跑着。
@@ -1004,6 +1064,11 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
             "google_ok": ok_g, "github_ok": ok_h, "both_ok": ok_both, "best": best,
             "select_mode": mode, "results": results,
         })
+        # 正式结果落盘 → 断点缓存使命完成, 删掉 (别让过期的缓存误导下一轮)
+        try:
+            PARTIAL_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
         _atomic_write_json(BEST_FILE, {
             "name": best["name"], "tags": _tags_of(best),
             "delay_ms_G": best["delay_G"], "delay_ms_H": best["delay_H"],
@@ -1048,13 +1113,15 @@ def run_test(limit: int = 0, workers: int = 16, timeout_ms: int = 5000,
         speed_info = None
         if do_speed and not alive_only and (core_was_running or mounted):
             if async_speed:
-                speed_pending = spawn_speed_phase(rid, top=top, log_fn=_log)
+                speed_pending = spawn_speed_phase(rid, top=top, log_fn=_log,
+                                                  progress=speed_progress)
                 if speed_pending:
                     _log("== 阶段3: 下载速度测速已在后台开始 "
                          "(不阻塞连接/界面, 不影响当前线路; 结果只用于展示与「下载最快」模式) ==")
             else:
                 _log(f"== 阶段3: 下载速度实测 (前 {top} 个候选) ==")
-                speed_info = run_speed_phase(rid, top=top, cancel=cancel, log_fn=_log)
+                speed_info = run_speed_phase(rid, top=top, cancel=cancel, log_fn=_log,
+                                             progress=speed_progress)
                 if speed_info.get("ok"):
                     _log(f"下载测速完成: 最快 {str(speed_info.get('fastest', ''))[:36]} "
                          f"{speed_info.get('fastest_mbps', 0)} Mbps")

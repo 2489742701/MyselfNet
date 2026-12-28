@@ -32,7 +32,8 @@ from proxy_common import (
     CORE_LOCK, MIXED_PORT, PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT,
     apply_config, core_running, current_route, get_system_proxy, load_proxies,
     load_state, mark_mounted, mount_best, probe_google_via_proxy, save_state,
-    set_group, set_route_state, set_system_proxy, stop_core, write_config,
+    set_group, set_route_state, set_system_proxy, stop_core, traffic_snapshot,
+    write_config,
 )
 import gui_presenter
 
@@ -103,6 +104,8 @@ class Backend:
         self.fetch_running = False
         self._launching = False            # 启动浏览器防连点
         self.speed_last = None             # 最近一次后台下载测速 summary
+        self.speed_progress = {}           # 后台测速实时进度 {"bytes","max","name","idx","total"}
+        self.traffic_last = None           # 最近一次网速采样 {"up","down"} bytes/s
         # ---- Google 探测 (三态 + 序号: 过期/跨线路的结果丢弃)
         self._probe_seq = 0
         self._probe_inflight = None
@@ -292,7 +295,11 @@ class Backend:
                 "pending": pt.speed_running(),
                 "fastest": str((self.speed_last or {}).get("fastest") or ""),
                 "fastest_mbps": float((self.speed_last or {}).get("fastest_mbps") or 0.0),
+                # 后台下载测速的实时进度: (-1,total,name)=第 i 个测完; (bytes,max,name)=单节点字节进度
+                "progress": dict(self.speed_progress),
             },
+            # 实时网速采样 (bytes/s): 轮询线程每 2s 采一次, 这里只回最近一次
+            "traffic": dict(self.traffic_last or {"up": 0, "down": 0}),
             "fetch": {"running": bool(self.fetch_running)},
             "busy": {"count": int(self.busy_ops), "active": self.busy_ops > 0,
                      "label": self.busy_label},
@@ -336,7 +343,19 @@ class Backend:
             changed = running != self.core_running or live != self.live_route
             self.core_running = running
             self.live_route = live
-            if changed:
+            # 网速采样: 核心在线时每轮 (3s) 取一次瞬时 up/down (bytes/s)。
+            # 只在采样成功或核心刚下线时才发 status —— 平时 3 秒一发会把 UI
+            # 刷成秒表, 也没必要 (速度数字在 poll 间隙本来就冻结)。
+            traffic = {"up": 0, "down": 0}
+            if running:
+                t = traffic_snapshot()
+                if t is not None:
+                    traffic = t
+            elif self.traffic_last and (self.traffic_last.get("up") or self.traffic_last.get("down")):
+                pass  # 核心下线: 保留 0 值下发一次 (下方 changed 逻辑覆盖)
+            t_changed = traffic != (self.traffic_last or {})
+            self.traffic_last = traffic
+            if changed or t_changed:
                 self._emit("status")
             self._poll_tick.wait(3)
             self._poll_tick.clear()
@@ -624,6 +643,22 @@ class Backend:
             self.test_progress = (pct, f"测速中 {done}/{total} 任务  已存活 {alive} 个节点")
             self._emit("testprog", pct, self.test_progress[1])
 
+        def speed_prog(bytes_done, max_bytes, name):
+            # 后台下载测速进度: bytes_done<0 → 单节点测完 (idx 推进); 否则是字节进度
+            sp = self.speed_progress
+            if bytes_done < 0:
+                sp["idx"] = int(sp.get("idx") or 0) + 1
+                sp["name"] = name
+                sp["bytes"] = 0
+                sp["max"] = 0
+            else:
+                sp["bytes"] = int(bytes_done)
+                sp["max"] = int(max_bytes)
+                sp["name"] = name
+            sp.setdefault("idx", 0)
+            sp["total"] = max(sp.get("total") or 0, int(sp.get("idx") or 0))
+            self._emit("status")
+
         log_fn = lambda m: self._emit("log", m)
         cancel = self.test_cancel
         wait_done = self.test_wait_done
@@ -631,10 +666,10 @@ class Backend:
         def work():
             fin_text = "测速完成"
             try:
-                res = pt.run_test(limit=0, workers=64, timeout_ms=5000, top=10,
+                res = pt.run_test(limit=0, workers=pt.FAST_WORKERS, timeout_ms=5000, top=10,
                                   do_speed=True, alive_only=False, progress=prog,
                                   cancel=cancel, log_fn=log_fn, mount=remount,
-                                  verify_exit=bool(remount))
+                                  verify_exit=bool(remount), speed_progress=speed_prog)
                 if res.get("ok"):
                     s = res.get("summary", {})
                     mlabel = pt.MODE_LABELS.get(s.get("select_mode") or pt.get_select_mode(), "")
@@ -1068,6 +1103,8 @@ class Backend:
           其它模式(延迟最低/访问最快)下, 后台测速**绝不改线路**。
         """
         self.speed_last = dict(summary or {})
+        self.speed_progress = {}   # 清实时进度: 测完了, UI 回到空闲状态
+        self._emit("status")
         if summary.get("ok"):
             self._log(f"✓ 后台下载测速完成: 测了 {summary.get('measured', 0)} 个节点, 最快 "
                       f"{str(summary.get('fastest', ''))[:36]} {summary.get('fastest_mbps', 0)} Mbps")
@@ -1085,7 +1122,6 @@ class Backend:
         except Exception:
             pass
         self._emit("speed_done", rid, summary)
-        self._emit("status")
 
     def _results_stale(self) -> bool:
         """测速结果是否太旧 (超过自动任务配置的测速间隔 → 需要重新测速选最优)。"""
