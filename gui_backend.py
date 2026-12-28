@@ -615,6 +615,52 @@ class Backend:
         self._log("自动测速进行中 —— 不取消它; 本轮结束后会立即重新测速并切到最新最优…")
         self._emit("status")
 
+    def _log_test_success(self, s: dict, remount: bool, force: bool) -> str:
+        """测速成功的日志叙事 (从 cmd_test.work 抽出, 只读 summary + 写 live_route)。
+
+        返回本轮完成文案 (给 finally 的进度条用): 默认 "测速完成",
+        后台下载测速还在跑时是 "测速完成 (线路已生效) · 后台下载测速中…"。
+        """
+        mlabel = pt.MODE_LABELS.get(s.get("select_mode") or pt.get_select_mode(), "")
+        self._log(f"✓ 测速完成: 最优 {s.get('best', '')[:44]}  "
+                  f"(选线模式: {mlabel})  谷歌通 {s.get('google_ok', 0)}  "
+                  f"GitHub通 {s.get('github_ok', 0)}  双通 {s.get('both_ok', 0)}")
+        new_route = str(s.get("route") or s.get("best") or "")
+        if new_route:
+            self.live_route = new_route
+        fin_text = "测速完成"
+        if s.get("speed_pending"):
+            fin_text = "测速完成 (线路已生效) · 后台下载测速中…"
+        if remount:
+            verdict = s.get("exit_verdict")
+            if s.get("mounted"):
+                self._log(f"✓ 当前线路已自动切到最优: {s.get('best', '')[:44]}")
+                if verdict == PROBE_TIMEOUT:
+                    self._log("… 出网探测超时 (未确定): 这不代表 Google 不可达, "
+                              "线路保持不动, 稍后会自动重新探测")
+                elif (verdict == PROBE_OK and s.get("route")
+                      and s.get("route") != s.get("best")):
+                    self._log("✓ 真实出网复核: 测速最优实际出网不通, 已自动换到 "
+                              f"{str(s.get('route'))[:44]}")
+                elif verdict == PROBE_FAIL:
+                    self._log("!! 测速选出的最优线路真实出网不通 (Google/GitHub 明确失败), "
+                              "候选线路也没能出网; 可再点「重新测速」")
+            else:
+                self._log("!! 最优线路未能挂载 (核心未运行或 API 拒绝), 请手动重试")
+        if force and remount:
+            self._remount_latest()
+        return fin_text
+
+    def _log_test_failure(self, res: dict) -> None:
+        """测速失败/取消/异常收尾的日志叙事 (从 cmd_test.work 抽出)。"""
+        self._log(f"测速结束: {res.get('error') or '完成'}")
+        if res.get("error") == "所有节点均不可用":
+            st = load_state()
+            if st.get("best"):
+                self._log(f"(保留上次选中的线路: {str(st['best'])[:44]})")
+        elif res.get("cancelled"):
+            self._log("(已取消, 线路与测速结果保持原样)")
+
     def cmd_test(self, remount: bool = True, force: bool = False, auto: bool = False,
                  wait_done: threading.Event | None = None) -> None:
         """后台测速: 延迟 → 按选线模式选最优并挂载 → 三态出网复核 → 后台测下载速度。
@@ -670,42 +716,9 @@ class Backend:
                                   cancel=cancel, log_fn=log_fn, mount=remount,
                                   verify_exit=bool(remount), speed_progress=speed_prog)
                 if res.get("ok"):
-                    s = res.get("summary", {})
-                    mlabel = pt.MODE_LABELS.get(s.get("select_mode") or pt.get_select_mode(), "")
-                    self._log(f"✓ 测速完成: 最优 {s.get('best', '')[:44]}  "
-                              f"(选线模式: {mlabel})  谷歌通 {s.get('google_ok', 0)}  "
-                              f"GitHub通 {s.get('github_ok', 0)}  双通 {s.get('both_ok', 0)}")
-                    new_route = str(s.get("route") or s.get("best") or "")
-                    if new_route:
-                        self.live_route = new_route
-                    if s.get("speed_pending"):
-                        fin_text = "测速完成 (线路已生效) · 后台下载测速中…"
-                    if remount:
-                        verdict = s.get("exit_verdict")
-                        if s.get("mounted"):
-                            self._log(f"✓ 当前线路已自动切到最优: {s.get('best', '')[:44]}")
-                            if verdict == PROBE_TIMEOUT:
-                                self._log("… 出网探测超时 (未确定): 这不代表 Google 不可达, "
-                                          "线路保持不动, 稍后会自动重新探测")
-                            elif (verdict == PROBE_OK and s.get("route")
-                                  and s.get("route") != s.get("best")):
-                                self._log("✓ 真实出网复核: 测速最优实际出网不通, 已自动换到 "
-                                          f"{str(s.get('route'))[:44]}")
-                            elif verdict == PROBE_FAIL:
-                                self._log("!! 测速选出的最优线路真实出网不通 (Google/GitHub 明确失败), "
-                                          "候选线路也没能出网; 可再点「重新测速」")
-                        else:
-                            self._log("!! 最优线路未能挂载 (核心未运行或 API 拒绝), 请手动重试")
-                    if force and remount:
-                        self._remount_latest()
+                    fin_text = self._log_test_success(res.get("summary", {}), remount, force)
                 else:
-                    self._log(f"测速结束: {res.get('error') or '完成'}")
-                    if res.get("error") == "所有节点均不可用":
-                        st = load_state()
-                        if st.get("best"):
-                            self._log(f"(保留上次选中的线路: {str(st['best'])[:44]})")
-                    elif res.get("cancelled"):
-                        self._log("(已取消, 线路与测速结果保持原样)")
+                    self._log_test_failure(res)
             except Exception as e:
                 self._log(f"!! 测速异常: {type(e).__name__}: {e}")
             finally:
