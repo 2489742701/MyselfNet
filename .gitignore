@@ -43,3 +43,4 @@ android/app/jniLibs/
 /build_*.log
 /.audit_snapshot/
 /.security/
+.bt/

@@ -474,6 +474,13 @@ def selfcheck() -> dict:
         info["core"] = ("存在" if Path(_pc.CORE_EXE).exists() else f"缺失: {_pc.CORE_EXE}")
     except Exception as e:
         info["https"] = f"检查失败: {type(e).__name__}: {e}"
+    # 新前端(gui_coffee, main() 里延迟 import) 能不能 import —— 打包忘加 hiddenimports
+    # 时 exe 一启动就崩, 这里能提前发现 (CLI 版没有 PySide6, 会是"不可用: No module...").
+    try:
+        import gui_coffee  # noqa: F401
+        info["ui"] = "gui_coffee ok"
+    except Exception as e:
+        info["ui"] = f"不可用: {type(e).__name__}: {e}"
     return info
 
 

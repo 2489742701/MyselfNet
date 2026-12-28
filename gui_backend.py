@@ -163,15 +163,19 @@ class Backend:
 
     # ------------------------------------------------------------ 后台任务封装
     def _run_async(self, label: str, fn, name: str,
-                  done=None, on_error: str = "!! {what}") -> None:
+                   done=None, on_error: str = "!! {what}") -> None:
         """把 fn 丢到 daemon 线程跑, 统一处理忙碌计数 / 异常日志 / 收尾回调。
 
         label    忙碌计数 +1 时前端显示的文案 ("启动中…"); 传 "" 则不加计数。
+                 计数由本方法**独占**管理 (线程开跑 +1, 收尾 -1): 调用方不要再
+                 自己 _busy(+1), 否则会多计一次、界面永远显示"忙碌"。
         fn       实际干活的可调用 (无参数)。异常统一记成错误日志, 不再裸 except。
         done     fn 之后的收尾回调 (无论成败): 里面通常做 kick_poll()/refresh 等。
         on_error 异常日志模板, {what} 会被替换成 "类型: 消息"。
         """
         def work():
+            if label:
+                self._busy(+1, label)
             try:
                 fn()
             except Exception as e:
@@ -399,7 +403,6 @@ class Backend:
         if self.busy_ops:
             self._log("正在处理上一个操作, 请稍候…")
             return
-        self._busy(+1, "启动中…")
         self._run_async("启动中…", self._do_start, "backend-start",
                         done=self.kick_poll, on_error="!! 启动失败: {what}")
 
@@ -464,7 +467,6 @@ class Backend:
         if self.busy_ops:
             self._log("正在处理上一个操作, 请稍候…")
             return
-        self._busy(+1, "停止中…")
 
         def work():
             set_system_proxy(False)
@@ -498,7 +500,6 @@ class Backend:
         if self.busy_ops:
             self._log("正在处理上一个操作, 请稍候…")
             return
-        self._busy(+1, "设置全局代理…")
 
         def work():
             if on and not core_running():
@@ -531,7 +532,6 @@ class Backend:
             self._log("正在处理上一个操作, 请稍候…")
             return
         self.fetch_running = True
-        self._busy(+1, "拉取节点中…")
 
         def work():
             self._log("开始抓取节点…")
@@ -863,7 +863,6 @@ class Backend:
 
         前端在窗口显示后调用一次 (后台线程执行, 不阻塞 UI)。
         """
-        self._busy(+1, "启动中…")
         self._run_async("启动中…", self._do_startup, "backend-startup",
                         done=self.kick_poll, on_error="自动任务启动失败: {what}")
 

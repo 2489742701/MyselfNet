@@ -280,7 +280,7 @@ class NodesDialog(BasePopupDialog):
 
         所有行来自 `backend.nodes()` (真结果), 当前线路带 ★; 点击行 → backend.cmd_select_node()。
         """
-        super().__init__("选择加速线路", theme, parent)
+        super().__init__("选择加速线路", theme, parent, size=(420, 560))
         self.backend = backend
         self.theme = dict(theme)
         self.row_buttons: dict[str, QPushButton] = {}     # 节点名 → 行按钮 (与列表一一对应)
@@ -445,7 +445,7 @@ class SettingsDialog(BasePopupDialog):
         开关状态、日志文本都不是写死的: 由 CoffeeWindow 在每次 _render() 时用
         snapshot()["autostart"] 与后端 log 事件流来刷新 (refresh)。
         """
-        super().__init__("设置与日志", theme, parent)
+        super().__init__("设置与日志", theme, parent, size=(380, 520))
         self.window = window
         self.backend = backend
         self.theme = dict(theme)
@@ -606,6 +606,12 @@ class CoffeeWindow(QWidget):
         self.lbl_status = QLabel("● 未加速")
         self.lbl_status.setObjectName("StatusPill")
         top.addWidget(self.btn_settings)
+        self.btn_close = QPushButton("✕")
+        self.btn_close.setFixedSize(36, 36)
+        self.btn_close.setCursor(Qt.PointingHandCursor)
+        self.btn_close.setToolTip("关闭程序")
+        self.btn_close.clicked.connect(self.close)
+        top.addWidget(self.btn_close)
         top.addStretch(1)
         top.addWidget(self.lbl_google)
         top.addWidget(self.lbl_status)

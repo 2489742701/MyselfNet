@@ -23,8 +23,8 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
-import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,8 +41,6 @@ from proxy_common import (
 )
 from proxy_common import stop_core
 
-import threading
-
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
@@ -50,33 +48,16 @@ except Exception:
 
 
 def _atomic_write_json(path: Path, obj) -> None:
-    """原子写 JSON (先写 tmp 再 os.replace)。
+    """写 JSON 文件 (原子: 先写独有临时文件再 os.replace)。失败只记日志, 不抛。
 
-    非原子写会留下半截文件 —— 进程被杀 / 断电时, speedtest_results.json 只写了一半,
-    下次启动读出来就是坏 JSON, 用户的历史测速结果全丢。
-
-    与 proxy_common._write_json 同样的两个 Windows 细节: 临时名每个写者独有
-    (pid+线程号); os.replace 遇到"文件正被读"的 PermissionError 短暂重试
-    (结果文件会被界面/后台测速读取, 偶发的 WinError 5 不能直接当写失败)。
+    真正的实现在 proxy_common._write_json (唯一一份: 独有 tmp 名 + Windows 上
+    "文件正被读" 时 os.replace 的短暂重试) —— 这里不再重复一套相似实现。
+    本函数不抛异常: 测速结果写盘失败不该把整轮测速打成异常 (调用方还要继续走)。
     """
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
-        last: Exception | None = None
-        for i in range(12):
-            try:
-                os.replace(str(tmp), str(path))
-                return
-            except PermissionError as e:
-                last = e
-                time.sleep(0.01 * (i + 1))
-        raise last if last is not None else OSError("os.replace 失败")
+        from proxy_common import _write_json
+        _write_json(path, obj)
     except Exception as e:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
         log(f"写入 {path.name} 失败: {type(e).__name__}: {e}")
 
 

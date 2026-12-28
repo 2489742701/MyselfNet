@@ -26,6 +26,7 @@ def test_app_launcher_selfcheck_reports_https_ok(capsys):
     info = app_launcher.selfcheck()
     assert "frozen" in info and "python" in info and "openssl" in info
     assert str(info.get("https", "")).startswith("ok"), info
+    assert str(info.get("ui", "")).startswith("gui_coffee ok"), info   # 新前端 import 正常
     rc = app_launcher.main(["--selfcheck"])
     out = capsys.readouterr().out
     assert rc == 0 and "https" in out and "ok" in out, out

@@ -42,7 +42,13 @@ python -m pytest -m live tests/test_live_network.py
 | `test_gui_presenter.py` | 无 Qt 显示计算层口径单测：当前线路优先级、手动线路标签/延迟不张冠李戴、脏 delay 清洗、行过滤/去重/排序/★ |
 | `test_gui_reachability_modes.py` | 本轮新增：Google 三态标签（可达 / 明确不可达 / 探测超时未确定）、过期探测不覆盖新线路、核心停清空 + 迟到结果作废、测速期间不探测、选线模式下拉框切换并挂载（延迟最低 / 访问最快 / 下载最快）、下拉框与 state 同步、后台下载测速不阻塞 UI 且不改线路、download 模式后台速度到手后自动换线、后台测速未完时再点测速按新一轮选线、手动选节点写 route_* 且顶部统计跟随、忙碌时下拉框禁用 |
 | `test_packaging_ssl.py` | 打包自检：`ssl_available()` 为真、`app_launcher.selfcheck()` / `--selfcheck` 输出 https ok、CLI `selfcheck` 子命令、两个 spec 必须 `binaries=_own_openssl_dlls()`（防止 PATH 上 Git 的同名 OpenSSL DLL 再被收进 GUI 包） |
+| `test_gui_coffee.py` | 新前端（咖啡豆 `gui_coffee`）+ 无头后端（`gui_backend`）契约测试（16 条）：snapshot 字段/模式枚举/契约文档同步、三种模式选项、`cmd_*` 全部存在；无 mock 源码扫描（无 random/假节点名）；状态胶囊与按钮文案（未加速/加速中/测速中%/自动测速中/启动中/取消测速/请稍候）；当前线路+延迟显示；Google 三态（可达/明确不可达/超时未确定/未检测）；电源/全局（确认框）/拉取测速（真抓取→测速→按延迟最低挂载）；测速中再点=取消（文案变「✕ 取消测速」）；自动测速中再点=排队；线路弹窗真实行（★ 当前）+ 点行切线路 + 模式 3 选 1 切线路 + 搜索/重新测速/自定义线路；设置弹窗（开机自启开关 / 快捷方式 / 打开 Edge 防连点+核心未跑提示 / 真实日志 / toast）|
 | `test_live_network.py` | 真实网络探测，`live` 标记，默认不选中 |
+
+## 相关文档
+
+- 前端 ↔ 后端接口契约：`docs/frontend_contract.md`（`Backend.snapshot()` 字段 / 事件 / `cmd_*` 命令 / 三种选线模式 / Google 三态）
+- 前端参考稿：`docs/frontend-ref/`（原始两份 + 对接契约的 `coffee_contract.html`）
 
 ## 设计约定
 
@@ -51,7 +57,7 @@ python -m pytest -m live tests/test_live_network.py
 * 只 mock 网络传输（`requests.get/put`）与子进程（`subprocess.run/Popen`），并断言
   调用次数与 `creationflags`。
 * 所有状态文件都在 pytest 的 tmp 目录，不碰仓库/安装目录的 `runtime/`。
-* 当前共 107 条用例（1 条 live 默认不选中）；最近一次本地结果：`107 passed, 1 deselected`（`-m live` 单独跑 1 passed）。
+* 当前共 123 条用例（1 条 live 默认不选中）；最近一次本地结果：`123 passed, 1 deselected`（连跑 3 次一致）。
 
 ## 界面截图证据（真实窗口）
 

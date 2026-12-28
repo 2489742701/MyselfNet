@@ -219,7 +219,6 @@ def test_global_button_asks_then_forwards(win, qapp, monkeypatch):
     win._on_global()
     assert seen == [True], "确认后才调 cmd_global(True)"
 
-    win.backend.system_proxy_on = lambda: True            # 让 snapshot 说"已开"
     monkeypatch.setattr(gui_backend, "get_system_proxy",
                         lambda: {"enabled": True, "server": "127.0.0.1:7890"})
     win._on_global()
