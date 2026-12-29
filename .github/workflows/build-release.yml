@@ -42,13 +42,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path core | Out-Null
-          $url = "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.13/mihomo-windows-amd64-v1.19.13.zip"
+          # 版本对齐本地在用的 v1.19.35
+          $url = "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-v1.19.35.zip"
           Invoke-WebRequest -Uri $url -OutFile mihomo.zip
           Expand-Archive -Path mihomo.zip -DestinationPath core -Force
           $exe = Get-ChildItem core -Filter "mihomo*.exe" | Select-Object -First 1
           if ($exe.Name -ne "mihomo.exe") { Move-Item $exe.FullName core\mihomo.exe -Force }
-          $other = Get-ChildItem core -Exclude "mihomo.exe"
-          $other | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem core -Exclude "mihomo.exe" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           echo "core size: $((Get-Item core\mihomo.exe).Length / 1MB) MB"
 
       - name: Build with PyInstaller
