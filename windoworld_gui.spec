@@ -10,6 +10,17 @@ GUI 程序 (console=False), 与命令行版 windoworld-cli 共用同一套后端
 """
 
 from PyInstaller.utils.hooks import collect_submodules
+import shutil as _shutil
+import pathlib as _pathlib2
+
+# PyInstaller 会把 datas 放进 _internal/ (onedir 6.x 行为), 而 frozen 版找的是
+# ROOT(=exe 目录)/core/mihomo.exe —— COLLECT 完成后把它复制到 exe 旁边
+def _copy_core_to_exe_dir():
+    src = _pathlib2.Path('dist/windoworld/_internal/core/mihomo.exe')
+    dst = _pathlib2.Path('dist/windoworld/core/mihomo.exe')
+    if src.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        _shutil.copy2(src, dst)
 
 
 # ---------------------------------------------------------------- 只用 Python 自带的 OpenSSL DLL
@@ -55,6 +66,9 @@ a = Analysis(
     binaries=_own_openssl_dlls(),
     datas=[
         ('assets/windoworld.ico', 'assets'),
+        # 代理核心本体: frozen 版 ROOT=exe 目录, proxy_common.CORE_EXE=ROOT/core/mihomo.exe。
+        # 之前靠安装器另外放; GitHub Release 的 zip 要解压即用, 必须自带, 否则核心起不来
+        ('core/mihomo.exe', 'core'),
         (str(_version_txt.resolve()), '.'),
     ],
     hiddenimports=[
@@ -112,3 +126,4 @@ coll = COLLECT(
     upx_exclude=[],
     name='windoworld',
 )
+_copy_core_to_exe_dir()

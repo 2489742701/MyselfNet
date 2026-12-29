@@ -285,7 +285,12 @@ def install_windows_task(hour: int = 8, minute: int = 0) -> bool:
         return False
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    """自动任务命令行入口 (打包版没有 python 解释器, exe --once-fetch 调这里)。
+
+    之前签名是 main() 且内部用 parse_args() —— app_launcher 传 argv 进来时直接
+    TypeError (frozen 里只写进 app_error.log, 用户只看到"抓取没反应")。
+    """
     ap = argparse.ArgumentParser(description="全自动任务")
     ap.add_argument("--once-fetch", action="store_true", help="立即抓取一次")
     ap.add_argument("--once-test", action="store_true", help="立即测速一次")
@@ -293,7 +298,7 @@ def main() -> int:
     ap.add_argument("--install-task", action="store_true", help="注册 Windows 计划任务")
     ap.add_argument("--hour", type=int, default=8, help="每日抓取时间 (小时)")
     ap.add_argument("--minute", type=int, default=0)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.once_fetch:
         return 0 if do_fetch() else 1
