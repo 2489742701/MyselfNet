@@ -58,17 +58,18 @@
   <h2>桌面端（Windows）</h2>
   <div class="grid">
     <div class="card">
-      <h3>🖥 windoworld 桌面版 (推荐)</h3>
-      <p>已打包好的 exe，解压即用：双击「启动.bat」或 windoworld.exe。启动后自动抓取节点、自动测速选最优、自动开代理，全自动无需手动操作。</p>
-      <a class="btn" href="windoworld.zip">下载 windoworld.zip (39 MB)</a>
-      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/archive/refs/heads/master.zip">源码 ZIP</a>
+      <h3>🖥 windoworld 桌面版 v1.4.1-beta (推荐)</h3>
+      <p>已打包好的 exe，<b>自带 mihomo 核心，解压即用</b>：运行 windoworld.exe，启动后自动抓取节点、自动测速选最优、自动开代理；节点不可达自动换线，每天自动拉新节点。新界面：软件盒子魔方平铺（带真实图标、分类分区、搜索）、右上角 G 徽标显示 Google 可达性、最小化到托盘、关闭二次确认。</p>
+      <a class="btn" href="windoworld.zip">下载 windoworld.zip (88 MB · v1.4.1-beta)</a>
+      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/releases/download/v1.4.1-beta/windoworld-v1.4.1-beta-windows-x64.zip">GitHub Release 直链</a>
+      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/releases/tag/v1.4.1-beta" target="_blank" rel="noopener">Release 页</a>
     </div>
     <div class="card">
-      <h3>📦 已有安装方式</h3>
-      <p>也可以克隆仓库后直接运行：</p>
+      <h3>📦 源码运行 (开发者)</h3>
+      <p>克隆仓库后直接运行（需要 Python 3.12 + PySide6）：</p>
       <pre style="background:#0d0f14;border:1px solid #232733;border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:12.5px"><code>git clone https://github.com/2489742701/MyselfNet.git
 cd MyselfNet
-python proxy_gui.py</code></pre>
+python windoworld_gui.py</code></pre>
     </div>
   </div>
 
@@ -137,11 +138,12 @@ python proxy_gui.py</code></pre>
 
   <h2>Windows 端使用步骤</h2>
   <ol>
-    <li>解压，双击「启动代理管家.bat」。</li>
-    <li>点「⬇ 抓取节点」拿最新节点（或 <code>git pull</code>）。</li>
-    <li>点「⚡ 测速选最优」后台测速，选出最优线路。</li>
-    <li>点「▶ 启动代理」：只开 <code>127.0.0.1:7890</code>，不动系统网络。</li>
+    <li>解压，运行 <code>windoworld.exe</code>。</li>
+    <li>首次启动自动抓取节点 + 全量测速（约 3-15 分钟，运行日志里看进度；之后每天 08:00 自动拉新节点，失败 30 分钟后自动补拉）。</li>
+    <li>点中间圆圈「开始加速」。</li>
+    <li>从「📦 软件盒子」启动浏览器/软件（自动走代理）；「常用软件」可直接添加系统已装的程序。</li>
     <li>需要时再点「🌐 全局代理」（会先备份原设置，可一键恢复）。</li>
+    <li>线路挂了不用管：程序会自动换线，连续失败还会自动重新测速。</li>
   </ol>
 </div>
 
