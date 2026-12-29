@@ -3,17 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>获取 · MyselfNet</title>
+<title>获取 · Windoworld 世界之窗</title>
+<link rel="icon" href="assets/favicon.ico">
 <style>
-  :root { --bg:#0f1116; --panel:#171a22; --panel2:#1f232e; --fg:#e8eaf0; --muted:#8b93a7; --accent:#4f8cff; --green:#2ecc71; }
+  /* 奶油色主题: 与应用内咖啡豆风格同源 */
+  :root {
+    --bg:#F3ECE4; --panel:#FFFBF7; --panel2:#F0E6DC;
+    --fg:#4A3728; --muted:#8F7A68; --accent:#8B5E3C; --accent-hover:#734C2F;
+    --green:#5B8C5A; --warn:#D98A4E; --red:#C85A53; --border:#E8DDD2;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
   .wrap { max-width:980px; margin:0 auto; padding:0 20px; }
-  header { border-bottom:1px solid #232733; background:rgba(15,17,22,.9); position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
-  header .wrap { display:flex; align-items:center; justify-content:space-between; height:60px; }
-  .brand { font-weight:700; font-size:17px; }
+  header { border-bottom:1px solid var(--border); background:rgba(255,251,247,.92);
+           position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
+  header .wrap { display:flex; align-items:center; justify-content:space-between; height:64px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; letter-spacing:.3px; }
+  .brand img { width:34px; height:34px; border-radius:9px; }
   .brand span { color:var(--accent); }
   nav a { color:var(--muted); margin-left:20px; font-size:14px; }
   nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
@@ -21,28 +30,33 @@
   .sub { color:var(--muted); margin:0 0 28px; }
   h2 { font-size:21px; margin:40px 0 14px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:16px; }
-  .card { background:var(--panel); border:1px solid #232733; border-radius:12px; padding:20px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:20px;
+          box-shadow:0 2px 10px rgba(74,55,40,.05); }
   .card h3 { margin:0 0 6px; font-size:17px; }
   .card p { color:var(--muted); font-size:14px; margin:0 0 14px; }
-  .btn { display:inline-block; padding:10px 20px; border-radius:8px; font-weight:600; font-size:14px; background:var(--accent); color:#fff; }
-  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid #2c3140; }
-  .btn:hover { text-decoration:none; filter:brightness(1.08); }
-  .link-row { display:flex; align-items:center; gap:10px; margin:10px 0; flex-wrap:wrap; }
-  code { font-family:Consolas,"SF Mono",Menlo,monospace; background:var(--panel2); padding:3px 8px; border-radius:6px; font-size:12.5px; word-break:break-all; }
+  .btn { display:inline-block; padding:10px 20px; border-radius:10px; font-weight:600; font-size:14px;
+         background:var(--accent); color:#FFFBF7; }
+  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid var(--border); }
+  .btn:hover { text-decoration:none; filter:brightness(1.06); }
+  code { font-family:Consolas,"SF Mono",Menlo,monospace; background:var(--panel2); padding:3px 8px;
+         border-radius:6px; font-size:12.5px; word-break:break-all; }
   .qr { background:#fff; padding:10px; border-radius:10px; width:190px; height:190px; display:block; margin:8px 0; }
-  .note { background:#1a2333; border-left:3px solid var(--accent); padding:12px 16px; border-radius:0 8px 8px 0; color:#c6d2e6; font-size:14px; margin:16px 0; }
+  .note { background:rgba(139,94,60,.08); border-left:3px solid var(--accent); padding:12px 16px;
+          border-radius:0 8px 8px 0; color:var(--fg); font-size:14px; margin:16px 0; }
   table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
-  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid #232733; vertical-align:top; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--border); vertical-align:top; }
   th { color:var(--muted); font-weight:600; font-size:13px; }
-  footer { margin-top:60px; border-top:1px solid #232733; padding:24px 0 40px; color:var(--muted); font-size:13px; }
+  footer { margin-top:60px; border-top:1px solid var(--border); padding:24px 0 40px; color:var(--muted); font-size:13px; }
   .qr-wrap { display:flex; gap:26px; flex-wrap:wrap; align-items:flex-start; margin:16px 0; }
   .qr-item { text-align:center; font-size:13px; color:var(--muted); }
+  .hero-mascot { width:96px; border-radius:18px; border:1px solid var(--border); float:right;
+                 margin:44px 0 10px 18px; box-shadow:0 10px 24px rgba(74,55,40,.12); }
 </style>
 </head>
 <body>
 <header>
   <div class="wrap">
-    <div class="brand">Myself<span>Net</span></div>
+    <div class="brand"><img src="assets/mascot.png" alt="Windoworld 吉祥物">Windoworld<span>世界之窗</span></div>
     <nav>
       <a href="index.html">介绍</a>
       <a href="download.html" class="active">获取</a>
@@ -52,14 +66,17 @@
 </header>
 
 <div class="wrap">
+  <img class="hero-mascot" src="assets/mascot.png" alt="吉祥物小半点抱着地球仪">
   <h1>获取</h1>
   <p class="sub">所有内容自动更新（每天北京时间 08:30 / 20:30）。点开链接即可，无需注册。</p>
 
   <h2>桌面端（Windows）</h2>
   <div class="grid">
     <div class="card">
-      <h3>🖥 windoworld 桌面版 v1.4.1-beta (推荐)</h3>
-      <p>已打包好的 exe，<b>自带 mihomo 核心，解压即用</b>：运行 windoworld.exe，启动后自动抓取节点、自动测速选最优、自动开代理；节点不可达自动换线，每天自动拉新节点。新界面：软件盒子魔方平铺（带真实图标、分类分区、搜索）、右上角 G 徽标显示 Google 可达性、最小化到托盘、关闭二次确认。</p>
+      <h3>🖥 Windoworld 桌面版 v1.4.1-beta (推荐)</h3>
+      <p><b>自带 mihomo 核心，解压即用</b>：运行 windoworld.exe，自动抓节点、自动测速选最优；
+         线路不可达自动换线；软件盒子魔方平铺（真实图标/分类/搜索）；右上角 G 徽标显示 Google 可达性；
+         最小化到托盘；关闭二次确认。</p>
       <a class="btn" href="windoworld.zip">下载 windoworld.zip (88 MB · v1.4.1-beta)</a>
       <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/releases/download/v1.4.1-beta/windoworld-v1.4.1-beta-windows-x64.zip">GitHub Release 直链</a>
       <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/releases/tag/v1.4.1-beta" target="_blank" rel="noopener">Release 页</a>
@@ -67,7 +84,7 @@
     <div class="card">
       <h3>📦 源码运行 (开发者)</h3>
       <p>克隆仓库后直接运行（需要 Python 3.12 + PySide6）：</p>
-      <pre style="background:#0d0f14;border:1px solid #232733;border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:12.5px"><code>git clone https://github.com/2489742701/MyselfNet.git
+      <pre style="background:#FFFBF7;border:1px solid var(--border);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:12.5px"><code>git clone https://github.com/2489742701/MyselfNet.git
 cd MyselfNet
 python windoworld_gui.py</code></pre>
     </div>
@@ -101,7 +118,7 @@ python windoworld_gui.py</code></pre>
   </div>
 
   <h2>手机扫码（推荐）</h2>
-  <img src="assets/mobile_qr.png" alt="手机扫码" style="width:100%;max-width:460px;border-radius:12px;border:1px solid #232733;display:block;margin:10px 0">
+  <img src="assets/mobile_qr.png" alt="手机扫码" style="width:100%;max-width:460px;border-radius:12px;border:1px solid var(--border);display:block;margin:10px 0">
   <div class="note">上面第一个码打开本页，第二个码是 SFA 订阅地址（在 SFA 里选 URL 导入时扫它）。</div>
 
   <h2>订阅链接（多客户端通用）</h2>
@@ -131,7 +148,7 @@ python windoworld_gui.py</code></pre>
   <ol>
     <li>安装 SFA（上面 APK）。</li>
     <li>打开 SFA → 配置（Configuration）→ 右上角 <b>+</b> → 类型选 <b>URL</b>。</li>
-    <li>名称填 <code>MyselfNet</code>，URL 填上面那个订阅地址（或扫二维码）。</li>
+    <li>名称填 <code>Windoworld</code>，URL 填上面那个订阅地址（或扫二维码）。</li>
     <li>保存后回到主界面，选中该配置，点启动（▶）。</li>
     <li>默认 <b>PROXY → AUTO</b> 会自动选延迟最低的存活节点，每 10 分钟自动复测。</li>
   </ol>
@@ -145,11 +162,17 @@ python windoworld_gui.py</code></pre>
     <li>需要时再点「🌐 全局代理」（会先备份原设置，可一键恢复）。</li>
     <li>线路挂了不用管：程序会自动换线，连续失败还会自动重新测速。</li>
   </ol>
+
+  <div class="note">
+    <b>吉祥物</b>：小半点 🐾 —— 开发者的宠物猫（布偶猫），Windoworld 世界之窗的形象大使。
+    她抱着地球仪的意思是：世界之窗，为你打开。
+  </div>
 </div>
 
 <footer>
   <div class="wrap">
-    MyselfNet · <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub 仓库</a>
+    Windoworld 世界之窗 · 布偶猫小半点守护的免费节点代理管家 ·
+    <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub 仓库</a>
   </div>
 </footer>
 </body>

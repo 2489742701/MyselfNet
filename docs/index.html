@@ -3,56 +3,82 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MyselfNet · 免费节点代理管家</title>
-<meta name="description" content="自动抓取免费节点、自动测速选最优线路、桌面代理管家 + 安卓端订阅。">
+<title>Windoworld 世界之窗 · 免费节点代理管家</title>
+<meta name="description" content="Windoworld 世界之窗 — 布偶猫守护的世界之窗。自动抓取免费节点、自动测速选最优线路、桌面代理管家 + 安卓端订阅。">
+<link rel="icon" href="assets/favicon.ico">
 <style>
-  :root { --bg:#0f1116; --panel:#171a22; --panel2:#1f232e; --fg:#e8eaf0; --muted:#8b93a7; --accent:#4f8cff; --green:#2ecc71; --red:#ff5c5c; }
+  /* 奶油色主题: 与应用内咖啡豆风格同源 (bg_canvas #F3ECE4 / bg_card #FFFBF7 / primary #8B5E3C) */
+  :root {
+    --bg:#F3ECE4; --panel:#FFFBF7; --panel2:#F0E6DC; --panel2-hover:#E5D7C8;
+    --fg:#4A3728; --muted:#8F7A68; --accent:#8B5E3C; --accent-hover:#734C2F;
+    --green:#5B8C5A; --warn:#D98A4E; --red:#C85A53; --border:#E8DDD2;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
   .wrap { max-width:980px; margin:0 auto; padding:0 20px; }
-  header { border-bottom:1px solid #232733; background:rgba(15,17,22,.9); position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
-  header .wrap { display:flex; align-items:center; justify-content:space-between; height:60px; }
-  .brand { font-weight:700; font-size:17px; letter-spacing:.3px; }
+  header { border-bottom:1px solid var(--border); background:rgba(255,251,247,.92);
+           position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
+  header .wrap { display:flex; align-items:center; justify-content:space-between; height:64px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; letter-spacing:.3px; }
+  .brand img { width:34px; height:34px; border-radius:9px; }
   .brand span { color:var(--accent); }
   nav a { color:var(--muted); margin-left:20px; font-size:14px; }
   nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
-  .hero { padding:64px 0 40px; }
+  .hero { padding:56px 0 40px; display:flex; gap:36px; align-items:center; flex-wrap:wrap; }
+  .hero-text { flex:1; min-width:300px; }
   .hero h1 { font-size:34px; margin:0 0 12px; letter-spacing:.5px; }
-  .hero p { color:var(--muted); font-size:16px; max-width:720px; margin:0 0 26px; }
-  .btn { display:inline-block; padding:11px 22px; border-radius:8px; font-weight:600; font-size:15px; margin:0 10px 10px 0; }
-  .btn.primary { background:var(--accent); color:#fff; }
-  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid #2c3140; }
-  .btn:hover { text-decoration:none; filter:brightness(1.08); }
+  .hero p { color:var(--muted); font-size:16px; max-width:640px; margin:0 0 26px; }
+  .hero-mascot { width:220px; max-width:44vw; border-radius:24px; border:1px solid var(--border);
+                 box-shadow:0 14px 34px rgba(74,55,40,.14); background:var(--panel); }
+  .btn { display:inline-block; padding:11px 22px; border-radius:10px; font-weight:600; font-size:15px; margin:0 10px 10px 0; }
+  .btn.primary { background:var(--accent); color:#FFFBF7; }
+  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid var(--border); }
+  .btn:hover { text-decoration:none; filter:brightness(1.06); }
   h2 { font-size:22px; margin:44px 0 14px; }
   h3 { font-size:17px; margin:26px 0 8px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:18px 0; }
-  .card { background:var(--panel); border:1px solid #232733; border-radius:12px; padding:18px 20px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px 20px;
+          box-shadow:0 2px 10px rgba(74,55,40,.05); }
   .card h3 { margin:0 0 8px; font-size:16px; }
   .card p { margin:0; color:var(--muted); font-size:14px; }
-  .tag { display:inline-block; font-size:12px; padding:2px 9px; border-radius:99px; background:#22304d; color:#9fc0ff; margin-right:6px; }
-  .shot { width:100%; border-radius:12px; border:1px solid #232733; margin:18px 0; display:block; }
-  pre { background:var(--panel); border:1px solid #232733; border-radius:10px; padding:14px 16px; overflow-x:auto; font-size:13px; line-height:1.6; }
+  .tag { display:inline-block; font-size:12px; padding:2px 9px; border-radius:99px;
+         background:rgba(139,94,60,.12); color:var(--accent); margin-right:6px; }
+  .shot { width:100%; border-radius:14px; border:1px solid var(--border); margin:18px 0; display:block;
+          box-shadow:0 8px 24px rgba(74,55,40,.08); }
+  pre { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px 16px;
+        overflow-x:auto; font-size:13px; line-height:1.6; }
   code { font-family:Consolas,"SF Mono",Menlo,monospace; }
   .steps { counter-reset:step; padding:0; list-style:none; }
   .steps li { position:relative; padding:0 0 18px 46px; }
-  .steps li:before { counter-increment:step; content:counter(step); position:absolute; left:0; top:0; width:30px; height:30px; border-radius:50%; background:var(--panel2); border:1px solid #2c3140; text-align:center; line-height:30px; font-weight:700; color:var(--accent); }
+  .steps li:before { counter-increment:step; content:counter(step); position:absolute; left:0; top:0;
+                     width:30px; height:30px; border-radius:50%; background:var(--panel2);
+                     border:1px solid var(--border); text-align:center; line-height:30px;
+                     font-weight:700; color:var(--accent); }
   .steps li b { display:block; }
   .steps li span { color:var(--muted); font-size:14px; }
-  .note { background:#1a2333; border-left:3px solid var(--accent); padding:12px 16px; border-radius:0 8px 8px 0; color:#c6d2e6; font-size:14px; margin:16px 0; }
-  .warn { background:#2a2218; border-left:3px solid #f5a623; padding:12px 16px; border-radius:0 8px 8px 0; color:#e6d3b3; font-size:14px; margin:16px 0; }
-  footer { margin-top:60px; border-top:1px solid #232733; padding:24px 0 40px; color:var(--muted); font-size:13px; }
+  .note { background:rgba(139,94,60,.08); border-left:3px solid var(--accent); padding:12px 16px;
+          border-radius:0 8px 8px 0; color:var(--fg); font-size:14px; margin:16px 0; }
+  .warn { background:rgba(217,138,78,.12); border-left:3px solid var(--warn); padding:12px 16px;
+          border-radius:0 8px 8px 0; color:#7A5A3A; font-size:14px; margin:16px 0; }
+  footer { margin-top:60px; border-top:1px solid var(--border); padding:24px 0 40px; color:var(--muted); font-size:13px; }
   table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
-  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid #232733; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--border); }
   th { color:var(--muted); font-weight:600; font-size:13px; }
-  @media (max-width:600px){ .hero h1{font-size:26px} header .wrap{height:54px} nav a{margin-left:12px} }
+  .mascot-say { display:flex; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--border);
+                border-radius:14px; padding:14px 18px; margin:20px 0; }
+  .mascot-say img { width:56px; height:56px; border-radius:14px; }
+  .mascot-say p { margin:0; color:var(--muted); font-size:14px; }
+  .mascot-say b { color:var(--fg); }
+  @media (max-width:600px){ .hero h1{font-size:26px} header .wrap{height:56px} nav a{margin-left:12px} .hero-mascot{width:150px} }
 </style>
 </head>
 <body>
 <header>
   <div class="wrap">
-    <div class="brand">Myself<span>Net</span></div>
+    <div class="brand"><img src="assets/mascot.png" alt="Windoworld 吉祥物">Windoworld<span>世界之窗</span></div>
     <nav>
       <a href="index.html" class="active">介绍</a>
       <a href="download.html">获取</a>
@@ -63,32 +89,44 @@
 
 <div class="wrap">
   <section class="hero">
-    <h1>免费节点代理管家</h1>
-    <p>自动抓取公开免费节点 → GitHub Actions 全自动测速筛活 → 本地一键选出最优线路。
-       桌面端只开本机代理端口（不动系统网络），安卓端导入订阅即可用。</p>
-    <a class="btn primary" href="download.html">立即获取</a>
-    <a class="btn ghost" href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">查看源码</a>
+    <div class="hero-text">
+      <h1>世界之窗 · 免费节点代理管家</h1>
+      <p>自动抓取公开免费节点 → GitHub Actions 全自动测速筛活 → 本地一键选出最优线路。
+         桌面端只开本机代理端口（不动系统网络），安卓端导入订阅即可用。</p>
+      <a class="btn primary" href="download.html">立即获取 v1.4.1-beta</a>
+      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">查看源码</a>
+    </div>
+    <img class="hero-mascot" src="assets/mascot.png" alt="吉祥物: 开发者的宠物猫抱地球仪">
   </section>
+
+  <div class="mascot-say">
+    <img src="assets/mascot.png" alt="小猫">
+    <p><b>吉祥物小半点</b>（开发者的宠物猫，布偶猫）抱着她的地球仪说：「世界很大，窗口很小 ——
+       我帮你把窗户擦亮，你负责看世界。」</p>
+  </div>
 
   <h2>它做什么</h2>
   <div class="grid">
     <div class="card">
       <h3>🔄 每天自动抓节点</h3>
       <p>5 个公开源：GitHub Pages API、freeclashnode 论坛、Alvin9999 wiki、mibei77、Pawdroid 订阅。
-         每天北京时间 08:30 / 20:30 由 GitHub Actions 自动抓取并提交。</p>
+         每天 08:00 自动抓取（失败 30 分钟后自动补拉，当天不放弃），新旧节点合并去重一起测速。</p>
     </div>
     <div class="card">
       <h3>⚡ 两级测速</h3>
       <p>GitHub runner 全量测活（无墙环境，筛掉失效节点）→ 本地精测排序（含 GFW 段，才是你的真实速度）。
-         结果带 <span class="tag">G</span><span class="tag">H</span><span class="tag">GH</span> 站点标签缓存。</p>
+         结果带 <span class="tag">G</span><span class="tag">H</span><span class="tag">GH</span> 站点标签缓存，
+         当天测过不重复测。</p>
     </div>
     <div class="card">
       <h3>🖥 桌面代理管家</h3>
-      <p>一键启动最优线路，只开 <code>127.0.0.1:7890</code>；全局代理是独立按钮（先备份原设置，可一键恢复）。</p>
+      <p>一键启动最优线路，只开 <code>127.0.0.1:7890</code>；线路不可达自动换线，连续失败自动重新测速；
+         全局代理是独立按钮（先备份原设置，可一键恢复）。</p>
     </div>
     <div class="card">
-      <h3>🧠 智能模式</h3>
-      <p>只让指定应用和下载走代理：Edge/Chrome 用你原来的配置启动，外网下载支持断点续传与自动重试。</p>
+      <h3>📦 软件盒子</h3>
+      <p>魔方式图标平铺：常用 / 其他 / 系统三类分区，真实应用图标 + 搜索；
+         「常用软件」一键添加系统已装的程序（Steam / 浏览器等），点图块即走代理启动。</p>
     </div>
     <div class="card">
       <h3>📱 安卓端</h3>
@@ -108,7 +146,7 @@
   <ol class="steps">
     <li><b>下载桌面端</b><span>到「<a href="download.html">获取</a>」页下载 Windows 压缩包（v1.4.1-beta，自带 mihomo 核心），解压。</span></li>
     <li><b>运行 windoworld.exe</b><span>首次启动自动抓取节点 + 全量测速（约 3-15 分钟），全程无需手动操作。</span></li>
-    <li><b>点中间圆圈「开始加速」</b><span>线路不可达会自动换线；每天 08:00 自动拉新节点。</span></li>
+    <li><b>点中间圆圈「开始加速」</b><span>右上角 G 徽标显示 Google 可达性（绿=可达/红=不可达/黄=未确定）。</span></li>
     <li><b>从「📦 软件盒子」启动应用</b><span>浏览器/常用软件自动走代理，支持平铺图标与搜索，直接添加系统已装的软件。</span></li>
     <li><b>需要时点「🌐 全局代理」</b><span>只开本机端口 7890，系统网络不受影响；开启前自动备份原设置。</span></li>
   </ol>
@@ -116,10 +154,10 @@
   <h2>工作原理</h2>
   <table>
     <tr><th>层</th><th>做什么</th><th>在哪运行</th></tr>
-    <tr><td>抓取</td><td>5 个公开源提取节点 URI，去重、生成 clash / sing-box / base64 订阅</td><td>GitHub Actions</td></tr>
+    <tr><td>抓取</td><td>5 个公开源提取节点 URI，新旧合并去重、生成 clash / sing-box / base64 订阅</td><td>GitHub Actions + 本机</td></tr>
     <tr><td>存活测速</td><td>对 Google / GitHub 端点测延迟，输出 <code>alive_nodes.json</code></td><td>GitHub Actions</td></tr>
     <tr><td>安卓订阅</td><td>按存活表过滤，生成 SFA 可导入的配置</td><td>GitHub Actions</td></tr>
-    <tr><td>精测选优</td><td>本地对存活节点下载测速，选出最优线路</td><td>你的电脑</td></tr>
+    <tr><td>精测选优</td><td>本地对存活节点下载测速，选出最优线路；失败自动换线</td><td>你的电脑</td></tr>
   </table>
 
   <div class="note">
@@ -134,7 +172,7 @@
 
 <footer>
   <div class="wrap">
-    MyselfNet · 免费节点自动抓取与代理管家 ·
+    Windoworld 世界之窗 · 布偶猫小半点守护的免费节点代理管家 ·
     <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub 仓库</a>
   </div>
 </footer>
