@@ -47,3 +47,4 @@ android/app/jniLibs/
 /.security/
 .bt/
 _bt*/
+_tools/
