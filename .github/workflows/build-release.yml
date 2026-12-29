@@ -1,0 +1,76 @@
+name: Build Windows Release
+
+# 云端构建 Windows 桌面版 (PyInstaller onedir) 并发布到 GitHub Release。
+# 本地没有 C 编译器/网络受限时, 全部构建工作交给 GitHub runner。
+# 触发: 手动 (Actions 页面或 API), 可指定发布哪个 tag。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布的 tag (如 v1.4.1-beta); 留空 = 只构建 artifact 不发布"
+        required: false
+        default: ""
+      prerelease:
+        description: "是否标记为 prerelease (测试版)"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write         # 创建 Release / 上传资产需要
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build with PyInstaller
+        run: python -m PyInstaller --noconfirm --clean windoworld_gui.spec
+
+      - name: Smoke test (exe selfcheck)
+        run: |
+          dist\windoworld\windoworld.exe --selfcheck
+          echo "selfcheck rc=$LASTEXITCODE"
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $ver = (Get-Content version.txt -ErrorAction SilentlyContinue)
+          if (-not $ver) { $ver = "dev" }
+          $zip = "windoworld-v$ver-windows-x64.zip"
+          Compress-Archive -Path dist\windoworld\* -DestinationPath $zip
+          echo "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+          echo "size: $((Get-Item $zip).Length / 1MB) MB"
+
+      - name: Upload build artifact (always)
+        uses: actions/upload-artifact@v4
+        with:
+          name: windoworld-windows-x64
+          path: windoworld-*-windows-x64.zip
+          retention-days: 14
+
+      - name: Publish to Release
+        if: ${{ inputs.tag != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: "Windoworld ${{ inputs.tag }} (Windows)"
+          prerelease: ${{ inputs.prerelease == 'true' }}
+          files: windoworld-*-windows-x64.zip
+          body_path: RELEASE_NOTES.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
