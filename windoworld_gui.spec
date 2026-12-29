@@ -51,7 +51,8 @@ a = Analysis(
     datas=[
         ('assets/windoworld.ico', 'assets'),
         ('assets/windoworld.png', 'assets'),
-        # 代理核心本体: frozen 版 ROOT=exe 目录, proxy_common.CORE_EXE=ROOT/core/mihomo.exe
+        # 代理核心本体: frozen 版 ROOT=exe 目录, proxy_common.CORE_EXE=ROOT/core/mihomo.exe。
+        # core/mihomo.exe 不进 git (61MB), CI 在构建前由 workflow 下载到 core/ (本地构建需自备)
         ('core/mihomo.exe', 'core'),
         (str(_version_txt.resolve()), '.'),
     ],
