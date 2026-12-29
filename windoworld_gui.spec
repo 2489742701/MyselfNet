@@ -106,3 +106,13 @@ coll = COLLECT(
     upx_exclude=[],
     name='windoworld',
 )
+
+# PyInstaller 6.x onedir 会把 datas 放进 _internal/, 而 frozen 版找的是
+# ROOT(=exe 目录)/core/mihomo.exe —— COLLECT 完成后把它复制到 exe 旁边
+import shutil as _shutil
+_core_src = _pathlib.Path(SPECPATH) / 'dist' / 'windoworld' / '_internal' / 'core' / 'mihomo.exe'
+_core_dst = _pathlib.Path(SPECPATH) / 'dist' / 'windoworld' / 'core' / 'mihomo.exe'
+if _core_src.exists():
+    _core_dst.parent.mkdir(parents=True, exist_ok=True)
+    _shutil.copy2(_core_src, _core_dst)
+    print(f'core copied: {_core_dst}')
