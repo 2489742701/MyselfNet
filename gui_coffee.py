@@ -392,6 +392,13 @@ class BasePopupDialog(QDialog):
             }}
             QPushButton:hover {{ background: {t['bg_soft_hover']}; }}
             QScrollArea {{ background: transparent; }}
+            /* 美化原生滚动条: 细圆角、主题色; 去掉上下箭头与分页空白, 不再是那条丑粗灰条 */
+            QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
+            QScrollBar::handle:vertical {{ background: {t['primary']}55; border-radius: 4px; min-height: 26px; }}
+            QScrollBar::handle:vertical:hover {{ background: {t['primary']}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; border: none; }}
+            QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical {{ image: none; border: none; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
             QWidget {{ background: transparent; }}
         """)
 
@@ -540,6 +547,15 @@ class NodesDialog(BasePopupDialog):
             pl.setStyleSheet(f"color: {_ping_color(t, ping)}; font-size: 11.5px; font-weight: 700;")
             sl = QLabel(r.get("speed", "—"))
             sl.setStyleSheet(f"color: {t['text_sub']}; font-size: 10.5px;")
+            gmark = QLabel("G")
+            gok = bool(r.get("g_ok"))
+            gmark.setFixedSize(16, 16)
+            gmark.setAlignment(Qt.AlignCenter)
+            gmark.setToolTip("本节点本轮可通 Google" if gok else "本轮未测到 Google 延迟")
+            gmark.setStyleSheet(
+                f"color:#fff; background:{t['accent_on'] if gok else t['bg_soft']};"
+                f" border-radius:8px; font-size:10px; font-weight:700;")
+            inner.addWidget(gmark)
             inner.addWidget(nm, 1)
             inner.addWidget(sl)
             inner.addWidget(pl)
@@ -1389,12 +1405,41 @@ class CoffeeWindow(QWidget):
         self.backend.cmd_fetch_and_test()
 
     # ------------------------------------------------------------ 弹窗
+    def _center_dialog(self, dlg):
+        """二级菜单默认居中于主窗口 (用户反馈: 以前固定在左上偏移, 会跑到两边去)。
+
+        先 adjustSize 拿到真实大小, 再按父窗口几何求中心; 最后钳制在屏幕可用区内,
+        避免超大列表/副屏组合下被顶出屏幕。
+        """
+        try:
+            dlg.adjustSize()
+        except Exception:
+            pass
+        p = self.geometry()
+        d = dlg.size()
+        if not p.isValid() or p.width() <= 0 or d.width() <= 0:
+            return
+        # 允许负偏移: 弹窗比主窗更宽/更高时也要几何居中 (用户: "正好在程序上层中间")
+        x = p.x() + (p.width() - d.width()) // 2
+        y = p.y() + (p.height() - d.height()) // 2
+        scr = self.screen().availableGeometry()
+        # 只在"整块都在屏幕外"时才拉回; 否则保持几何居中 (父窗口贴边时弹窗略出屏是正常的)
+        if x + d.width() <= scr.x():
+            x = scr.x()
+        elif x >= scr.right():
+            x = scr.right() - d.width()
+        if y + d.height() <= scr.y():
+            y = scr.y()
+        elif y >= scr.bottom():
+            y = scr.bottom() - d.height()
+        dlg.move(x, y)
+
     def open_nodes(self):
         """打开线路弹窗 (懒创建, 之后复用同一个实例; 每次打开都按后端最新状态重建列表)。"""
         if self._nodes_dialog is None:
             self._nodes_dialog = NodesDialog(self.backend, self.theme, self)
         self._nodes_dialog.refresh_all()
-        self._nodes_dialog.move(self.mapToGlobal(QPoint(32, 32)))
+        self._center_dialog(self._nodes_dialog)
         self._nodes_dialog.show()
         self._nodes_dialog.raise_()
 
@@ -1403,7 +1448,7 @@ class CoffeeWindow(QWidget):
         if self._settings_dialog is None:
             self._settings_dialog = SettingsDialog(self, self.backend, self.theme, self)
         self._settings_dialog.refresh(self.backend.snapshot(), self._logs)
-        self._settings_dialog.move(self.mapToGlobal(QPoint(32, 32)))
+        self._center_dialog(self._settings_dialog)
         self._settings_dialog.show()
         self._settings_dialog.raise_()
 
@@ -1412,7 +1457,7 @@ class CoffeeWindow(QWidget):
         if self._apps_dialog is None:
             self._apps_dialog = AppsDialog(self, self.backend, self.theme, self)
         self._apps_dialog.reload_rows()
-        self._apps_dialog.move(self.mapToGlobal(QPoint(32, 32)))
+        self._center_dialog(self._apps_dialog)
         self._apps_dialog.show()
         self._apps_dialog.raise_()
 
