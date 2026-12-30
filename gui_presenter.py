@@ -132,5 +132,7 @@ def route_rows(results: list[dict], proxies: list[dict],
             "site": site,
             "speed": f"{mbps:.2f} Mbps" if mbps else "—",
             "current": bool(current_name and name == current_name),
+            # Google 可达性 (API 口径: 本轮测到了 Google 延迟) —— 列表逐行标出
+            "g_ok": "G" in tags,
         })
     return out
