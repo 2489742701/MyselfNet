@@ -933,9 +933,13 @@ class CoffeeWindow(QWidget):
         self.btn_settings.setFixedSize(36, 36)
         self.btn_settings.setCursor(Qt.PointingHandCursor)
         self.btn_settings.clicked.connect(self.open_settings)
-        self.lbl_google = QLabel("")
-        self.lbl_google.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 10.5px;")
-        self.lbl_google.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_google = QLabel("G")
+        self.lbl_google.setFixedSize(20, 20)
+        self.lbl_google.setAlignment(Qt.AlignCenter)
+        self.lbl_google.hide()          # 未检测时整枚隐藏 (不留空框)
+        self.lbl_google.setStyleSheet(
+            f"color:#fff; background:{self.theme['bg_soft']}; border-radius:10px;"
+            f"font-size:11px; font-weight:700;")
         self.lbl_status = QLabel("● 未加速")
         self.lbl_status.setObjectName("StatusPill")
         top.addWidget(self.btn_settings)
@@ -950,7 +954,7 @@ class CoffeeWindow(QWidget):
         self.btn_close.setFixedSize(36, 36)
         self.btn_close.setCursor(Qt.PointingHandCursor)
         self.btn_close.setToolTip("关闭程序")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(self._on_close_requested)
         top.addWidget(self.btn_close)
         top.addStretch(1)
         top.addWidget(self.lbl_google)
@@ -1131,6 +1135,25 @@ class CoffeeWindow(QWidget):
         if self._nodes_dialog is not None and self._nodes_dialog.isVisible():
             self._nodes_dialog.reload_rows()
 
+    def _confirm_close(self) -> bool:
+        """关闭确认框 (独立成方法便于测试替换, 也避免离屏下 exec 阻塞)。"""
+        box = QMessageBox(self)
+        box.setWindowTitle("关闭程序")
+        box.setText("核心正在运行，关闭程序会同时停止代理。\n确定要退出吗？")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)     # 默认停在"否", 防手滑
+        return box.exec() == QMessageBox.Yes
+
+    def _on_close_requested(self):
+        """点 ✕: 核心在跑才需要二次确认 (那时"会停止代理"才成立); 没在跑直接关。"""
+        try:
+            running = bool(self.backend.snapshot()["core"]["running"])
+        except Exception:
+            running = False
+        if running and not self._confirm_close():
+            return
+        self.close()
+
     def _start_liveness_guard(self) -> None:
         """守护线程: 主线程停止更新心跳 >12s 就 dump 线程栈 (不阻塞任何业务)。
 
@@ -1236,13 +1259,19 @@ class CoffeeWindow(QWidget):
         else:
             self.lbl_status.setStyleSheet(_status_pill_qss(t, t["bg_soft"], t["text_sub"]))
 
-        # ---- Google 三态 (ok / 明确不可达 / 超时未确定 / 未检测)
+        # ---- Google 三态徽标: 恒为一枚「G」小方块, 颜色随状态 (绿/红/黄), 悬停给完整结论;
+        #      核心没跑 = 未检测 → 整个隐藏, 不留空框。
         g = snap["google"]
-        self.lbl_google.setText(g.get("short") or "")
-        self.lbl_google.setToolTip(g.get("hint") or "")
-        color = {"ok": t["accent_on"], "fail": t["accent_err"],
-                 "warn": t["accent_warn"]}.get(g.get("level"), t["text_sub"])
-        self.lbl_google.setStyleSheet(f"color: {color}; font-size: 10.5px;")
+        if not g or not g.get("verdict"):
+            self.lbl_google.hide()
+        else:
+            self.lbl_google.show()
+            bg = {"ok": t["accent_on"], "fail": t["accent_err"],
+                  "warn": t["accent_warn"]}.get(g.get("level"), t["bg_soft"])
+            self.lbl_google.setToolTip(g.get("hint") or "")
+            self.lbl_google.setStyleSheet(
+                f"color:#fff; background:{bg}; border-radius:10px;"
+                f"font-size:11px; font-weight:700;")
 
         # ---- 电源按钮 (忙碌/取消/排队都由 snapshot 决定; 不写死)
         if busy["active"] and not test["running"]:

@@ -218,27 +218,54 @@ def test_google_tristate_labels(win, qapp, net):
     bc = win.backend
     bc.core_running = True
     bc.live_route = "节点0"
+    th = win.theme
     net.set_exit({"节点0": "timeout"})
     bc.refresh_google()
     assert pump_until(qapp, lambda: win._snap["google"]["verdict"] == "timeout", timeout=8)
-    assert "未确定" in win.lbl_google.text() and "不可达" not in win.lbl_google.text()
+    win._render()
+    assert win.lbl_google.text() == "G" and not win.lbl_google.isHidden()
+    assert "未确定" in win.lbl_google.toolTip() and th["accent_warn"] in win.lbl_google.styleSheet()
 
     net.set_exit({"节点0": False})
     bc.refresh_google()
     assert pump_until(qapp, lambda: win._snap["google"]["verdict"] == "fail", timeout=8)
-    assert "不可达" in win.lbl_google.text()
+    win._render()
+    assert "失败" in win.lbl_google.toolTip() and th["accent_err"] in win.lbl_google.styleSheet()
 
     net.set_exit({"节点0": True})
     bc.refresh_google()
     assert pump_until(qapp, lambda: win._snap["google"]["verdict"] == "ok", timeout=8)
-    assert "可达" in win.lbl_google.text()
+    win._render()
+    assert "正常" in win.lbl_google.toolTip() and th["accent_on"] in win.lbl_google.styleSheet()
 
-    # 核心停了 → 未检测 (标签清空, 不能留着旧结论)
+    # 核心停了 → 未检测 (徽标整个隐藏, 不留空框/旧结论)
     bc.core_running = False
     bc.refresh_google()
     pump_until(qapp, lambda: win._snap["google"]["verdict"] is None, timeout=3)
     win._render()
-    assert win.lbl_google.text() == ""
+    assert win.lbl_google.isHidden()
+
+
+def test_close_confirmation_only_when_core_running(win, qapp, monkeypatch):
+    """点 ✕: 核心在跑 → 走二次确认(可取消); 核心没跑 → 直接关, 不弹框。"""
+    closed = []
+    monkeypatch.setattr(win, "close", lambda: closed.append(1))
+
+    monkeypatch.setattr(win.backend, "snapshot", lambda: {"core": {"running": False}})
+    monkeypatch.setattr(win, "_confirm_close",
+                        lambda: (_ for _ in ()).throw(AssertionError("核心没跑不该弹确认")))
+    win.btn_close.click()
+    assert closed == [1], "核心没跑时应直接关窗"
+
+    monkeypatch.setattr(win.backend, "snapshot", lambda: {"core": {"running": True}})
+    closed.clear()
+    monkeypatch.setattr(win, "_confirm_close", lambda: False)      # 用户在确认框点"否"
+    win.btn_close.click()
+    assert closed == [], "确认被拒绝时不应关闭"
+
+    monkeypatch.setattr(win, "_confirm_close", lambda: True)       # 用户点"是"
+    win.btn_close.click()
+    assert closed == [1]
 
 
 # ---------------------------------------------------------------- 点击 → 命令 → 后端
