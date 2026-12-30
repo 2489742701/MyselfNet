@@ -583,6 +583,46 @@ def test_popup_has_live_status_area(win, qapp, net):
     assert not dlg.lbl_g.isHidden(), "有结论时弹窗的 G 必须显示"
 
 
+# ---------------------------------------------------------------- 抓取看门狗 / 进度
+def test_fetch_progress_updates_busy_label(win, qapp):
+    """逐源进度上屏: 胶囊从固定一句话变为「抓取节点: xxx…」, 看得出在推进。"""
+    b = win.backend
+    b._busy(+1, "拉取节点中…")
+    b._on_fetch_progress("抓取: freeclashnode…")
+    assert b.busy_label.startswith("抓取节点:"), f"文案未更新: {b.busy_label!r}"
+    b._busy(-1)
+
+
+def test_fetch_watchdog_recovers_and_relays(win, qapp, monkeypatch):
+    """抓取看门狗: 「抓取」文案连续超时 → busy 归零恢复可用 + 用现有节点接力测速。
+
+    免费源偶发挂死时界面会永远"处理中" (用户报障); 接管后必须自动往下走。
+    """
+    b = win.backend
+    monkeypatch.setattr(b, "cmd_test", lambda **k: None)
+    b._busy(+1, "拉取节点中…")
+    b.busy_label = "抓取节点中…"
+    b.fetch_running = True
+    b._grab_since = time.time() - gui_backend.FETCH_MAX_SEC - 1
+    b._watch_fetch_timeout()
+    assert b.busy_ops == 0 and b.fetch_running is False, "超时后必须恢复可用状态"
+    assert not b._grab_since, "计时锚点应清零"
+
+
+def test_fetch_completes_and_relays_to_test(win, qapp, monkeypatch):
+    """正常路径: 抓取完成 → fetch_running 复位 → 代次 +1 并接力一轮测速。"""
+    b = win.backend
+    monkeypatch.setattr("fetch_nodes.run_fetch",
+                        lambda **k: {"_total_uris": 3, "_clash_nodes": 1})
+    relayed = []
+    monkeypatch.setattr(b, "cmd_test", lambda **k: relayed.append(k))
+    g0 = b._fetch_gen
+    b.cmd_fetch_and_test()
+    assert b._fetch_gen == g0 + 1, "每轮抓取代次 +1 (供超时接管作废旧收尾)"
+    assert pump_until(qapp, lambda: not b.fetch_running, timeout=6)
+    assert relayed and relayed[0].get("force") is True, "抓取完成应接力测速"
+
+
 def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
     net.set_delays(STANDARD_DELAYS)
     win.backend.cmd_test(remount=True)
