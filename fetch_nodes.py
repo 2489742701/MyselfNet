@@ -102,7 +102,7 @@ def log(msg: str) -> None:
 
 
 # ---------------------------------------------------------------- 网络层
-def http_get(url: str, timeout: int = 20, retries: int = 2, session: requests.Session | None = None) -> str | None:
+def http_get(url: str, timeout: int = 12, retries: int = 2, session: requests.Session | None = None) -> str | None:
     """带重试的 GET, 失败返回 None (不抛异常, 单点失败不影响整体)。"""
     s = session or requests
     for attempt in range(retries + 1):

@@ -68,6 +68,7 @@ DEFAULT_MODE = pt.DEFAULT_SELECT_MODE
 
 # v2: snapshot 新增 "traffic" (实时网速采样) 与 "speed.progress" (下载测速实时进度)
 CONTRACT_VERSION = 2
+FETCH_MAX_SEC = 480        # 抓取看门狗: 连续「抓取」文案超过此时长即接管复位 (正常实测 ~3 分钟)
 
 #: 启动软件/浏览器的看门狗时长。正常最坏 (关浏览器 ≤9s + 拉起) 远小于它;
 #: 一旦 launch_app 卡死, 用它复位 launching/busy, 避免界面永久停在「正在打开…」。
@@ -124,6 +125,8 @@ class Backend:
         self._last_auto_switch = 0.0          # 运行中"Google 不可达→自动换线"的冷却锚点
         self._auto_switching = False          # 自动换线防重入
         self._nodes_cache = None              # (查询,模式,结果指纹) → 线路行缓存 (见 nodes())
+        self._fetch_gen = 0                   # 抓取代次: 超时接管后让旧线程收尾失效 (防重复接力)
+        self._grab_since = 0.0                # 连续处于「抓取」文案的起点 (看门狗计时锚点)
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -198,6 +201,39 @@ class Backend:
                 return
             self.busy_label = label
         self._emit("status")
+
+    def _on_fetch_progress(self, m: str) -> None:
+        """抓取逐源进度 (启动自动抓取链路): 让胶囊从固定一句话变成看得见的推进。"""
+        if isinstance(m, str) and m.startswith("抓取: "):
+            tail = m[len("抓取: "):]
+            self._set_busy_label("抓取节点: " + tail[:12])
+
+    def _watch_fetch_timeout(self) -> None:
+        """抓取看门狗: 连续处于「抓取」文案超过 FETCH_MAX_SEC 秒就接管复位。
+
+        免费源偶发挂死时 (某请求迟迟不返回), 界面会永远停在"处理中/抓取节点中…"
+        (用户报障)。接管 = 代次 +1 作废旧线程收尾 + busy 归零 + 用现有节点接力测速。
+        线程本身杀不动 (requests), daemon 线程留待自然消亡/随进程退出。
+        """
+        now = time.time()
+        lbl = self.busy_label or ""
+        if "抓取" in lbl:
+            if not self._grab_since:
+                self._grab_since = now
+            elif now - self._grab_since > FETCH_MAX_SEC:
+                self._log(f"!! 抓取超过 {FETCH_MAX_SEC // 60} 分钟未完成, 放弃等待并继续测速 "
+                          f"(界面已恢复; 正常网络下已抓到的源仍然有效)")
+                self._grab_since = 0.0
+                self._fetch_gen += 1            # 旧 work/done 全部作废
+                self.fetch_running = False
+                with self._state_lock:
+                    # 直接归零 (不能调 _busy: 它自己也拿同一把锁, 嵌套会自锁)
+                    self.busy_ops = 0
+                    self.busy_label = ""
+                self._emit("status")
+                self.cmd_test(remount=True, force=True)
+        else:
+            self._grab_since = 0.0
 
     # ------------------------------------------------------------ 后台任务封装
     def _run_async(self, label: str, fn, name: str,
@@ -406,6 +442,11 @@ class Backend:
                 self.refresh_google()
             elif t_changed:
                 self._emit("status")
+            # 抓取看门狗: 免费源挂死时不能让界面永远"处理中" (每 3s 轮询顺带检查)
+            try:
+                self._watch_fetch_timeout()
+            except Exception:
+                pass
             self._poll_tick.wait(3)
             self._poll_tick.clear()
 
@@ -816,18 +857,31 @@ class Backend:
                           else "正在处理上一个操作, 请稍候…")
                 return
             self.fetch_running = True
+            self._fetch_gen += 1            # 新一轮抓取代次: 旧线程的收尾随之失效
 
         def work():
             self._log("开始抓取节点…")
             from fetch_nodes import run_fetch
             from auto_tasks import mark_fetched_today
-            stats = run_fetch(days=5, max_articles=2, outdir=str(pc.ROOT / "output"))
+            def prog(m):
+                self._log(m)
+                # 逐源进度上屏: 胶囊从固定一句话变成「抓取节点: freeclashnode…」,
+                # 慢而长的抓取看得出在推进 (用户报障"卡死在处理中")
+                if isinstance(m, str) and m.startswith("抓取: "):
+                    tail = m[len("抓取: "):]
+                    self._set_busy_label("抓取节点: " + tail[:12])
+            stats = run_fetch(days=5, max_articles=2, outdir=str(pc.ROOT / "output"),
+                              log_fn=prog)
             n = stats.get("_total_uris", 0)
             if n:
                 mark_fetched_today()
             self._log(f"抓取完成: {n} 个 URI / {stats.get('_clash_nodes', 0)} 个 Clash 节点")
 
+        gen = self._fetch_gen
         def done():
+            if gen != self._fetch_gen:
+                self._log("(抓取已被超时接管, 跳过收尾, 避免重复接力)")
+                return
             self.fetch_running = False
             self._emit("nodes")
             # 抓完接着测速 (抓取失败也测一次: 可能本地已有节点)
@@ -1347,6 +1401,12 @@ class Backend:
         except Exception:
             pass
         self._set_busy_label("抓取节点中…")
+        # 启动自动抓取也逐源上报: 胶囊显示「抓取节点: freeclashnode…」等, 看得出在推进
+        try:
+            import auto_tasks as _at
+            _at.fetch_progress_hook = self._on_fetch_progress
+        except Exception:
+            pass
         try:
             from proxy_common import detect_foreign_core
             if detect_foreign_core():
@@ -1404,6 +1464,11 @@ class Backend:
         self.scheduler = AutoScheduler(log_fn=self._log)
         self.scheduler.start()
         self._log("自动任务已启动: 每天 08:00 抓取, 每 6 小时测速")
+        try:
+            import auto_tasks as _at
+            _at.fetch_progress_hook = None       # 进度钩子随启动流程结束摘除
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 后台下载测速完成 (proxy_test 回调)
     def _speed_phase_done(self, rid: str, summary: dict) -> None:

@@ -776,3 +776,21 @@ def test_run_test_records_g_history(net, ensure_no_speed_task):
     assert hist, "测速后必须写下抖动历史"
     e = next(iter(hist.values()))
     assert isinstance(e.get("recent"), list) and len(e["recent"]) == 1
+
+
+def test_do_fetch_reports_progress_hook(iso, monkeypatch):
+    """启动自动抓取 (auto_tasks.do_fetch) 逐源上报进度给界面钩子。"""
+    import auto_tasks as at
+    seen = []
+    at.fetch_progress_hook = lambda m: seen.append(m)
+
+    def fake_fetch(**k):
+        k["log_fn"]("抓取: demo…")
+        return {"_total_uris": 1, "_clash_nodes": 0, "_sb_outbounds": 0}
+
+    monkeypatch.setattr("fetch_nodes.run_fetch", fake_fetch)
+    try:
+        assert at.do_fetch() is True
+    finally:
+        at.fetch_progress_hook = None
+    assert any("demo" in m for m in seen), "界面钩子必须收到逐源进度"
