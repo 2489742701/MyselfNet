@@ -69,6 +69,10 @@ DEFAULT_MODE = pt.DEFAULT_SELECT_MODE
 # v2: snapshot 新增 "traffic" (实时网速采样) 与 "speed.progress" (下载测速实时进度)
 CONTRACT_VERSION = 2
 
+#: 启动软件/浏览器的看门狗时长。正常最坏 (关浏览器 ≤9s + 拉起) 远小于它;
+#: 一旦 launch_app 卡死, 用它复位 launching/busy, 避免界面永久停在「正在打开…」。
+_LAUNCH_WATCHDOG = 90.0
+
 #: 按文件名猜是不是浏览器 (决定软件盒子里给它挂 --proxy-server 还是环境变量)
 _BROWSER_EXES = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe",
                  "vivaldi.exe", "360se.exe", "360chrome.exe", "qqbrowser.exe", "sogouexplorer.exe"}
@@ -116,6 +120,7 @@ class Backend:
         self._probe_verdict = None
         self._probe_route = None
         self._probe_lock = threading.Lock()   # 探测序号/在途标记跨线程 (轮询 vs 界面)
+        self._power_inflight = False          # 电源按钮防重入 (决策放在异步线程)
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -625,8 +630,13 @@ class Backend:
             self._log("  建议点「拉取测速」重新选一条")
         else:
             self._log(f"✓ 代理已启动 127.0.0.1:{MIXED_PORT} (系统代理未改动)  线路: {best}")
-        self.core_running = bool(core_running())
-        self.live_route = best
+        if ok_mnt:
+            # 挂载成功即视为在跑: 启动后立即探测时端口可能还没监听,
+            # 那次假阴性会把界面打成"未加速"(用户于是再点一次启动 → 状态乱跳)
+            self.core_running = True
+        else:
+            self.core_running = bool(core_running())
+        self.live_route = best      # best 已包含出网复核自动换线后的结果
         self.refresh_google()
 
     def cmd_stop(self) -> None:
@@ -637,17 +647,32 @@ class Backend:
             self._log("正在处理上一个操作, 请稍候…")
             return
 
+        result = {"stopped": False}
+
         def work():
-            set_system_proxy(False)
-            if stop_core():
+            try:
+                set_system_proxy(False)
+            except Exception as e:
+                self._log(f"!! 恢复系统代理失败: {type(e).__name__}: {e}")
+            try:
+                result["stopped"] = bool(stop_core())
+            except Exception as e:
+                self._log(f"!! 停止核心失败: {type(e).__name__}: {e}")
+            if result["stopped"]:
                 self._log("✓ 已关闭代理 (系统代理已恢复)")
             else:
                 self._log("!! 系统代理已恢复, 但核心进程未能结束 (可能缺少权限), "
                           "可在任务管理器里手动结束 mihomo.exe")
 
         def done():
-            self.core_running = False
-            self.live_route = ""
+            # 以"再查一次真实状态"为准: 单次 stop_core 的返回值分不清
+            # "没停成"和"本来就没在跑" —— 界面不能因此报错状态
+            try:
+                self.core_running = bool(core_running())
+            except Exception:
+                self.core_running = bool(result["stopped"])
+            if result["stopped"]:
+                self.live_route = ""
             self.refresh_google()
             self.kick_poll()
 
@@ -655,11 +680,31 @@ class Backend:
                         on_error="!! 关闭代理失败: {what}")
 
     def cmd_toggle_power(self) -> None:
-        """主电源按钮: 没在跑 → 启动; 在跑 → 停止。"""
-        if self.core_running:
-            self.cmd_stop()
-        else:
-            self.cmd_start()
+        """主电源按钮: 按**当前真实状态**决定开还是关 (缓存可能滞后几秒)。
+
+        判断放后台线程: core_running() 是 HTTP 往返, 在界面线程做会卡住窗口;
+        判断完再调 cmd_start/cmd_stop (此时 busy=0, 不会被"上一个操作"挡掉);
+        _power_inflight 防连点。
+        """
+        with self._state_lock:
+            if self._power_inflight:
+                return
+            self._power_inflight = True
+
+        def decide():
+            try:
+                running = bool(core_running())
+            except Exception:
+                running = self.core_running
+            with self._state_lock:
+                self._power_inflight = False
+            if running:
+                self.cmd_stop()
+            else:
+                self.cmd_start()
+
+        threading.Thread(target=decide, daemon=True,
+                         name="backend-power-decide").start()
 
     def cmd_global(self, on: bool) -> None:
         """开/关 Windows 系统(全局)代理。开启前若核心没在跑, 先按启动流程把核心拉起来。
@@ -1010,18 +1055,51 @@ class Backend:
         self._busy(+1, f"正在打开 {app.get('name') or kind}…")
         self._emit("status")
 
+        # 看门狗: launch_app 卡死 (例如 tasklist/taskkill 挂起) 时复位界面状态,
+        # 否则界面永远停在「正在打开…」, busy 不归零 → 所有按钮锁死。
+        wd = {"timer": None}
+
+        def watchdog():
+            if not self._launching:
+                return
+            with self._state_lock:
+                self._launching = False
+            self._busy(-1)
+            self._log(f"!! 启动{kind}超时 (>{_LAUNCH_WATCHDOG:.0f}s), 已复位界面状态, 请重试")
+            self._emit("msg", f"启动{kind}超时, 已恢复界面, 请重试")
+            self._emit("status")
+
+        wd["timer"] = threading.Timer(_LAUNCH_WATCHDOG, watchdog)
+        wd["timer"].daemon = True
+        wd["timer"].start()
+
         def work():
             # 不能用轮询缓存判断核心状态 (刚启动后的几秒内缓存还是 False)
             if not (self.core_running or core_running()):
                 self._emit("msg", f"请先点「开始加速」，再启动{kind}")
                 return
-            smart_tools.launch_app(app, MIXED_PORT, target)
-            mode = ("独立配置" if app.get("isolated") else "系统原配置"
-                    if app.get("browser") else "代理环境变量")
+            proc = smart_tools.launch_app(app, MIXED_PORT, target)
+            argv = [str(a) for a in (getattr(proc, "args", None) or [])]
+            fallback = any("--user-data-dir=" in a for a in argv)
+            if not app.get("browser"):
+                mode = "代理环境变量"
+            elif fallback:
+                mode = "独立配置 (原配置被占用, 自动降级)"
+            elif app.get("isolated"):
+                mode = "独立配置"
+            else:
+                mode = "系统原配置"
             self._log(f"✓ 启动 {app['name']} ({mode}, 走代理)")
+            if fallback:
+                self._log(f"⚠ {app['name']} 原先开着的窗口关不干净, 这次用独立配置打开 "
+                          f"(不影响你原来的窗口)")
 
         def done():
-            self._launching = False
+            t = wd["timer"]
+            if t is not None:
+                t.cancel()
+            with self._state_lock:
+                self._launching = False
             self._busy(-1)
             self._emit("status")
 
