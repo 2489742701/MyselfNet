@@ -216,13 +216,24 @@ class PowerButton(QPushButton):
         self.running = bool(running)
         self.busy = bool(busy)
         self.label = label
-        if self.running and not self.busy:
-            if not self._anim.state() == QPropertyAnimation.Running:
+        # 呼吸光环只在"看得见"的时候跑: 窗口隐藏/offscreen 时继续每帧重绘是纯空耗
+        # (弱机器/CI runner 上会把界面线程长期占满, 表现为"越来越卡、最后像卡死")
+        animate = self.running and not self.busy and self.isVisible()
+        if animate:
+            if self._anim.state() != QPropertyAnimation.Running:
                 self._anim.start()
         else:
             self._anim.stop()
             self.pulse = 0.0
         self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.set_state(self.running, self.label, self.busy)
+
+    def hideEvent(self, event):
+        self._anim.stop()
+        super().hideEvent(event)
 
     def set_theme(self, theme: dict):
         """主题切换时换配色字典并重绘 (光环/主圆/图标颜色都从 theme 取)。"""
