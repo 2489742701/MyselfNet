@@ -115,6 +115,7 @@ class Backend:
         self._probe_inflight = None
         self._probe_verdict = None
         self._probe_route = None
+        self._probe_lock = threading.Lock()   # 探测序号/在途标记跨线程 (轮询 vs 界面)
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -260,7 +261,9 @@ class Backend:
         mode = pt.get_select_mode()
         route = self.live_route or str(st.get("route") or "") or str(st.get("best") or "")
         delay, mbps, tags = self._route_metrics(st, route)
-        verdict = self._probe_verdict
+        # 快照兜底: 核心不在跑时, 即使 refresh_google 还没被调用, 也不返回旧结论
+        # (否则用户看到的是上一轮"可达/不可达"对应一条已经死掉的线路)
+        verdict = self._probe_verdict if self.core_running else None
         # 系统代理只读一次 (原来 is_global_on() + 取 server 各读一遍注册表)
         sp = get_system_proxy() or {}
         server = str(sp.get("server") or "")
@@ -362,7 +365,11 @@ class Backend:
                 pass  # 核心下线: 保留 0 值下发一次 (下方 changed 逻辑覆盖)
             t_changed = traffic != (self.traffic_last or {})
             self.traffic_last = traffic
-            if changed or t_changed:
+            if changed:
+                # 运行态/实际线路变了 → 立刻作废并重探 Google (不等 8s 定时);
+                # 只发 status 会让顶部继续挂着上一轮的"可达/不可达"。
+                self.refresh_google()
+            elif t_changed:
                 self._emit("status")
             self._poll_tick.wait(3)
             self._poll_tick.clear()
@@ -390,7 +397,15 @@ class Backend:
         * 测速进行中不探测 (核心在重载配置/满载, 容易超时误判)
         * 线路变了 (换线/切模式/核心重启) → 旧结论作废, 立刻重探
         * 核心没在跑 → 结论清空 (未检测)
+
+        全程持 _probe_lock: 轮询线程 (发现停机/换线) 与界面定时可能同时进来,
+        序号/在途标记必须原子, 否则会出现"旧探测把新结论盖掉"的竞争。
         """
+        with self._probe_lock:
+            self._refresh_google_locked()
+
+    def _refresh_google_locked(self) -> None:
+        """refresh_google 的实现 (调用方需持有 _probe_lock)。"""
         if not self.core_running:
             changed = (self._probe_verdict is not None or self._probe_route is not None
                        or self._probe_inflight is not None)
@@ -422,10 +437,11 @@ class Backend:
                 verdict = probe_google_via_proxy(MIXED_PORT, attempts=2, timeout=6.0)
             except Exception:
                 verdict = PROBE_TIMEOUT
-            if token != self._probe_seq:
-                return                      # 过期 (线路已切换/已重置) → 丢弃
-            self._probe_inflight = None
-            self._probe_verdict = str(verdict)
+            with self._probe_lock:
+                if token != self._probe_seq:
+                    return                  # 过期 (线路已切换/已重置) → 丢弃
+                self._probe_inflight = None
+                self._probe_verdict = str(verdict)
             self._emit("status")
 
         threading.Thread(target=ping, daemon=True, name="google-probe").start()
