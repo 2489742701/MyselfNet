@@ -70,7 +70,8 @@ def api(method: str, path: str, payload=None) -> dict | list:
         headers={"Authorization": "Bearer " + get_token(),
                  "Accept": "application/vnd.github+json"})
     with _open_req(req, timeout=60) as resp:
-        return json.loads(resp.read().decode())
+        raw = resp.read()
+        return json.loads(raw.decode()) if raw.strip() else {}   # 204/空响应 (dispatch 等)
 
 
 def latest_run() -> dict:
