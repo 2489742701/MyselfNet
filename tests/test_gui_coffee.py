@@ -462,6 +462,67 @@ def test_nodes_dialog_mode_buttons_switch_selection_mode(win, qapp, net):
     assert pc.load_state()["select_mode"] == "access"
 
 
+def test_search_input_is_debounced(win, qapp, net, monkeypatch):
+    """搜索框连续输入只刷最后一次 (防抖): 连敲 5 下不会触发 5 次全量刷新。
+
+    实测背景: 200 行全量刷新 ~30ms, 逐字输入每键都刷会连续卡顿;
+    现在停手 120ms 后才刷一次, 且内容没变的行会被差量跳过。
+    """
+    net.set_delays(STANDARD_DELAYS)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    assert pump_until(qapp, lambda: len(dlg.row_names) >= 3, timeout=6)
+
+    calls = []
+    orig = dlg.reload_rows
+    def counted():
+        calls.append(1)
+        return orig()
+    monkeypatch.setattr(dlg, "reload_rows", counted)
+
+    for i in range(5):                     # 模拟连击 (间隔远小于 120ms 防抖窗)
+        dlg.ent_search.setText(f"节点{i % 3}")
+        qapp.processEvents()
+    assert len(calls) == 0, "防抖窗口内不应立即全量刷新"
+    assert pump_until(qapp, lambda: len(calls) == 1, timeout=6), \
+        f"连击应只刷一次: 实际 {len(calls)} 次"
+
+
+def test_nodes_cache_invalidates_when_results_change(win, qapp, net):
+    """线路列表缓存: 同参数二次调用命中; 测速结果文件一变必须失效重算。"""
+    net.set_delays(STANDARD_DELAYS)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    b = win.backend
+    full = b.nodes("", 200)
+    assert len(full) >= 3 and b.nodes("", 200) == full, "二次调用应命中缓存 (结果一致)"
+
+    rows = [{"name": "节点0", "id": "id-节点0", "ok": True, "tags": ["G"],
+             "delay_G": 100, "delay_H": None, "tested": True}]
+    pt._atomic_write_json(pt.RESULT_FILE, {
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "result_id": "rid-cache-1",
+        "total": 1, "google_ok": 1, "github_ok": 0, "both_ok": 0,
+        "best": {"name": "节点0", "tags": ["G"], "delay_G": 100, "delay_H": None},
+        "results": rows})
+    after = [r["name"] for r in b.nodes("", 200)]
+    assert after == ["节点0"], f"结果文件更新后缓存未失效: {after}"
+
+
+def test_row_gmark_red_green_scheme(win, qapp, net):
+    """行首 G 标两态配色: 可达=绿 / 本轮未达=红 (用户要求红绿一目了然)。"""
+    net.set_delays(STANDARD_DELAYS)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    assert pump_until(qapp, lambda: len(dlg.row_names) >= 3, timeout=6)
+    t = win.theme
+    assert t["accent_on"] in dlg._gmark_qss_on, "可达应为主题绿"
+    assert t["accent_err"] in dlg._gmark_qss_off, "未达应为警示红"
+
+
 def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
     net.set_delays(STANDARD_DELAYS)
     win.backend.cmd_test(remount=True)
