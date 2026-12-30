@@ -135,7 +135,7 @@ jobs:
           $exe = Get-ChildItem core -Filter "mihomo*.exe" | Select-Object -First 1
           if ($exe.Name -ne "mihomo.exe") { Move-Item $exe.FullName core\mihomo.exe -Force }
 
-      - name: Build with Nuitka (裁剪模式: 只要 essential Qt 插件; 无 QML/Quick/PDF)
+      - name: "Build with Nuitka (裁剪模式, 只要 essential Qt 插件; 无 QML/Quick/PDF)"
         shell: pwsh
         run: |
           python -m nuitka --standalone --assume-yes-for-downloads `
