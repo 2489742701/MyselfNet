@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import threading
+import time
 from pathlib import Path   # 行按钮兜底名 (Path(exe).stem); 缺了会在点击时静默抛 NameError
 
 from PySide6.QtCore import Property, QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
@@ -880,6 +881,11 @@ class CoffeeWindow(QWidget):
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._hide_toast)
 
+        # 主线程假死自检 (用户报障"崩掉/无响应"): 独立守护线程看心跳,
+        # 主线程卡死超过 12s 就把所有 Python 线程栈 dump 到 runtime/ui_hang_dump.txt
+        self._beat = time.time()
+        self._start_liveness_guard()
+
         if auto:
             # 启动自动化 (抓取/测速/启动核心/定时任务) 由后端跑, 前端不等它
             QTimer.singleShot(600, self.backend.startup)
@@ -1107,8 +1113,34 @@ class CoffeeWindow(QWidget):
         if self._nodes_dialog is not None and self._nodes_dialog.isVisible():
             self._nodes_dialog.reload_rows()
 
+    def _start_liveness_guard(self) -> None:
+        """守护线程: 主线程停止更新心跳 >12s 就 dump 线程栈 (不阻塞任何业务)。
+
+        定时器由主线程驱动, 它不再跑 = 消息泵被堵; 本线程不受影响, 因此能在
+        "界面无响应"时留下现场 (Python 栈足够指出卡在哪个槽/哪次 IO)。
+        """
+        import faulthandler
+
+        def guard():
+            while True:
+                time.sleep(5)
+                last = getattr(self, "_beat", 0.0)
+                if time.time() - last < 12.0:
+                    continue
+                try:
+                    import proxy_common as pc
+                    path = Path(pc.RUNTIME) / "ui_hang_dump.txt"
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(f"# 主线程 {time.time() - last:.0f}s 没有心跳\n")
+                        faulthandler.dump_traceback(file=fh, all_threads=True)
+                except Exception:
+                    pass
+
+        threading.Thread(target=guard, daemon=True, name="ui-liveness").start()
+
     def _on_timer(self):
         """8 秒定时: 让后端按需重探一次 Google (三态), 并重画 (兜底外部变化)。"""
+        self._beat = time.time()      # 心跳: 供假死自检使用
         self.backend.tick()
         self._render()
 
