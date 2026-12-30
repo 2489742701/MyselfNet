@@ -59,6 +59,8 @@ ALIVE_FILE = ROOT / "output" / "alive_nodes.json"
 URI_CACHE = RUNTIME / "uri_proxies.json"
 CUSTOM_FILE = RUNTIME / "custom_routes.json"
 DEAD_FILE = RUNTIME / "dead_nodes.json"
+G_HISTORY_FILE = RUNTIME / "g_history.json"   # 每节点近 N 轮 Google 可达性 (抖动判定)
+
 # 测速断点缓存: 一轮延迟测速被取消时, 已测过的节点结果先存这里 (带 result_id)。
 # 正式结果落盘后即删除。用途: 用户中途关掉程序, 下次测速自动从已测进度继续。
 PARTIAL_FILE = RUNTIME / "speedtest_partial.json"
@@ -751,6 +753,81 @@ def record_results(results: list[dict]) -> dict:
             if now - float((_dead_entry(v) or {}).get("first_fail", 0)) < DEAD_TTL_HOURS * 3600}
     save_dead(dead)
     return {"recovered": recovered, "newly_dead": newly_dead, "total": len(dead)}
+
+
+G_WINDOW = 5        # 抖动回溯窗口 (轮)
+G_FLIPS = 3         # 窗口内绿↔红翻转达到此次数 → 判抖动
+G_MIN_LEN = 4       # 至少积累这么多轮才判定 (防早期误伤)
+
+_GH_CACHE: tuple = (None, None)   # (stat指纹, 历史表) —— 排序键逐行查, 必须有缓存
+
+
+def load_g_history() -> dict:
+    """节点身份 → {"recent": [近 N 轮 Google 是否可达], ...}; 带文件指纹缓存。"""
+    global _GH_CACHE
+    try:
+        st = G_HISTORY_FILE.stat()
+        key = (str(G_HISTORY_FILE), st.st_mtime_ns, st.st_size)
+    except Exception:
+        return {}
+    if _GH_CACHE[0] == key:
+        return _GH_CACHE[1]
+    try:
+        h = json.loads(G_HISTORY_FILE.read_text(encoding="utf-8"))
+        if not isinstance(h, dict):
+            h = {}
+    except Exception:
+        h = {}
+    _GH_CACHE = (key, h)
+    return h
+
+
+def save_g_history(h: dict) -> None:
+    global _GH_CACHE
+    try:
+        _write_json(G_HISTORY_FILE, h)
+    except Exception as e:
+        log(f"写入 {G_HISTORY_FILE.name} 失败: {type(e).__name__}: {e}")
+        return
+    try:
+        st = G_HISTORY_FILE.stat()
+        _GH_CACHE = ((str(G_HISTORY_FILE), st.st_mtime_ns, st.st_size), h)
+    except Exception:
+        pass
+
+
+def record_g_history(results: list[dict]) -> int:
+    """每轮测速后追加各节点 Google 可达性 (按身份)。返回当前被判抖动的节点数。
+
+    未测的节点 (tested=False, 如取消) 不记 —— 否则取消两轮就会造出假抖动。
+    """
+    hist = load_g_history()
+    for r in results or []:
+        ident = str(r.get("id") or "")
+        if not ident or r.get("tested") is False:
+            continue
+        ok_g = "G" in (r.get("tags") or [])
+        e = hist.setdefault(ident, {})
+        e["recent"] = (list(e.get("recent") or []) + [bool(ok_g)])[-G_WINDOW:]
+        e["updated_at"] = time.time()
+    save_g_history(hist)
+    return sum(1 for ident in hist if is_flapping(ident))
+
+
+def is_flapping(ident: str) -> bool:
+    """抖动判定: 近 G_WINDOW 轮里绿↔红翻转 ≥G_FLIPS 次且成功率 <80%。
+
+    「经常一块绿一块红」的节点从不触发连续失败, 失效表管不到它, 但线路会一直晃;
+    这里把它标出来 —— 选线排序自动降到末尾 (见 proxy_test.result_rank_key),
+    列表显示「[抖]」。稳定全绿/连续全败都不算 (后者归失效表)。
+    """
+    e = load_g_history().get(str(ident))
+    seq = list((e or {}).get("recent") or [])
+    if len(seq) < G_MIN_LEN:
+        return False
+    flips = sum(1 for a, b in zip(seq, seq[1:]) if a != b)
+    succ = sum(1 for x in seq if x)
+    return flips >= G_FLIPS and succ * 5 < len(seq) * 4
 
 
 def mark_dead(identities: list[str], ttl_hours: int = DEAD_TTL_HOURS) -> int:
