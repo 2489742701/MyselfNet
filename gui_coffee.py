@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import threading
+from pathlib import Path   # 行按钮兜底名 (Path(exe).stem); 缺了会在点击时静默抛 NameError
 
 from PySide6.QtCore import Property, QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen
@@ -814,7 +815,12 @@ class AppsDialog(BasePopupDialog):
         不提示用户会以为点了没反应。真正完成的提示由后端 busy/日志驱动。
         """
         btn = self._app_rows.get(exe)
-        name = btn.text() if btn else Path(exe).stem
+        try:
+            name = btn.text() if btn else Path(exe).stem
+        except Exception:
+            # exe 与行不同步 (apps.json 刚变过) 时也不能让槽函数抛异常 ——
+            # 那会表现为"点了完全没反应" (异常被 Qt 吞掉, 用户看不到提示)
+            name = str(exe or "软件")
         if self.window is not None and hasattr(self.window, "show_toast"):
             self.window.show_toast(f"正在打开 {name}…", 4000)
         self.backend.cmd_launch_app(exe)

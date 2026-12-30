@@ -258,8 +258,11 @@ def _proc_running(exe: str) -> bool:
     # CREATE_NO_WINDOW 必须加: GUI 版 (windoworld.exe, console=False) 调这里时,
     # 没有 flag 的 subprocess 会弹一个 CMD 黑框 —— close_running_browser 每
     # 0.4s 轮询一次 tasklist, 用户看到的就是"反复跳 CMD"。
+    # timeout 必须有: tasklist 在系统异常 (WMI 损坏/杀软拦截) 时会挂起,
+    # 没有它 launch_app 会永远卡住, 前端只能靠看门狗复位
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}"],
-                         capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
+                         capture_output=True, text=True, creationflags=CREATE_NO_WINDOW,
+                         timeout=5)
     return name in (out.stdout or "").lower()
 
 
@@ -274,7 +277,7 @@ def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
         return True
     try:
         subprocess.run(["taskkill", "/IM", name], capture_output=True,
-                       creationflags=CREATE_NO_WINDOW)
+                       creationflags=CREATE_NO_WINDOW, timeout=5)
     except Exception:
         pass
     deadline = time.time() + timeout
@@ -284,7 +287,7 @@ def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
         time.sleep(0.4)
     try:
         subprocess.run(["taskkill", "/IM", name, "/F"], capture_output=True,
-                       creationflags=CREATE_NO_WINDOW)
+                       creationflags=CREATE_NO_WINDOW, timeout=5)
         time.sleep(1.0)
     except Exception:
         pass
