@@ -34,7 +34,7 @@ APP_TITLE = "windoworld 代理管家"
 # 应用版本号 (发新版本时手动 +1)。打包时 windoworld_gui.spec 会把它写进构建目录的
 # version.txt, 安装/更新时随文件一起落到安装目录 —— 这样「运行中的版本」和
 # 「安装目录里的版本」都有据可查 (settings 里显示, 也用于更新提示)。
-APP_VERSION = "1.4.2"   # 状态机/三态提示/启动卡死/盒子点击静默失败 修复合集; 首次全云端构建
+APP_VERSION = "1.4.5"   # 与云端 Release tag 对齐 (v1.4.4 曾出现 tag=v1.4.4/资产名=v1.4.2 的错配)
 VERSION_FILE = "version.txt"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 CREATE_NO_WINDOW = 0x08000000
