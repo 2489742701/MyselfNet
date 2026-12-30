@@ -59,6 +59,15 @@ jobs:
           dist\windoworld\windoworld.exe --selfcheck
           echo "selfcheck rc=$LASTEXITCODE"
 
+      - name: Cloud regression tests (offscreen Qt + FakeCore, 不走真实网络)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          pip install pytest
+          python -m pytest -q -p no:cacheprovider
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Package zip
         shell: pwsh
         run: |

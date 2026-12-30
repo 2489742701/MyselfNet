@@ -48,3 +48,5 @@ android/app/jniLibs/
 .bt/
 _bt*/
 _tools/
+
+build-ci*/
