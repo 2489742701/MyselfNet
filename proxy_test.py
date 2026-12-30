@@ -139,6 +139,24 @@ def test_delay_batch(names: list[str], workers: int, timeout_ms: int,
             elif done % 200 == 0 or done == total:
                 log(f"  进度 {done}/{total}  可用 {alive}  用时 {time.time() - t0:.0f}s")
     results_list = list(results.values())
+    # ---- 抗抖动补测 -------------------------------------------------------
+    # 免费节点池的单次探测(5s 超时)会把"这一瞬间抖了一下"的边界节点误判成
+    # 不可达。对**恰好一站通、另一站没通**的节点, 补测失败那一站一次;
+    # 只影响这类少数节点, 不会给大面积失败的节点增加额外请求。
+    for r in results_list:
+        if cancel is not None and cancel.is_set():
+            break
+        g_ok = _as_delay(r.get("delay_G")) is not None
+        h_ok = _as_delay(r.get("delay_H")) is not None
+        if g_ok == h_ok:                      # 双通或双败都不补测
+            continue
+        tag = "H" if g_ok else "G"
+        d = _as_delay(delay_test(r["name"], TEST_SITES[tag], timeout_ms))
+        if d is None:
+            continue
+        r["delay_" + tag] = d
+        r["ok"] = True
+        r["tags"].append(tag)
     for r in results_list:
         r["tags"] = sorted(set(r["tags"]), reverse=True)  # G,H → ["G","H"]
         if r["name"] in cancelled:

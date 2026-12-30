@@ -675,3 +675,38 @@ def test_start_core_replaces_foreign_core_with_wrong_secret(net, monkeypatch):
     assert pc.start_core() is True
     assert killed == [1], "secret 不匹配的他人核心必须先清理"
     assert len(spawned) == 1
+
+
+# ---------------------------------------------------------------- 抗抖动补测
+def test_boundary_node_is_retested_once_for_jitter(net, monkeypatch):
+    """免费节点池单次探测会把抖动的边界节点误判成不可达: 恰好一站通、另一站
+    没通的节点补测失败那一站**一次** (只影响这类少数节点); 双通/双败都不补测。"""
+    calls = []
+    table = {
+        ("节点0", "G"): [None, 220],      # G 首次失败, H 成功 → 补测 G 救回
+        ("节点0", "H"): [180],
+        ("节点1", "G"): [190],            # G 成功, H 两次都失败 → 补测后仍如实 None
+        ("节点1", "H"): [None, None],
+        ("节点2", "G"): [150], ("节点2", "H"): [170],   # 双通 → 不补测
+        ("节点3", "G"): [None], ("节点3", "H"): [None],  # 双败 → 不补测
+    }
+
+    def flaky(name, url, timeout=5000):
+        tag = "G" if "google" in str(url) else "H"
+        calls.append((name, tag))
+        seq = table[(name, tag)]
+        return seq.pop(0) if len(seq) > 1 else seq[0]
+
+    monkeypatch.setattr(pt, "delay_test", flaky)
+    rows = pt.test_delay_batch(["节点0", "节点1", "节点2", "节点3"],
+                               workers=4, timeout_ms=1000)
+    by = {r["name"]: r for r in rows}
+
+    assert by["节点0"]["delay_G"] == 220 and "G" in by["节点0"]["tags"], \
+        "补测必须救回抖动的边界节点"
+    assert by["节点1"]["delay_H"] is None and "H" not in by["节点1"]["tags"], \
+        "补测仍失败就如实保留 None, 不假装可达"
+    assert sum(1 for n, t in calls if n == "节点0" and t == "G") == 2, "边界节点只补测一次"
+    assert sum(1 for n, t in calls if n == "节点1" and t == "H") == 2
+    assert sum(1 for n, _ in calls if n == "节点2") == 2, "双通节点不得多余补测"
+    assert sum(1 for n, _ in calls if n == "节点3") == 2, "双败节点不得补测 (零额外请求)"
