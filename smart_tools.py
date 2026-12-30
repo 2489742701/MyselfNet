@@ -308,13 +308,16 @@ def launch_app(app: dict, port: int = MIXED_PORT, url: str | None = None) -> sub
     args = list(app.get("args") or [])
     if app.get("browser"):
         args.append(f"--proxy-server={_proxy_url(port)}")
-        if app.get("isolated"):
+        use_isolated = bool(app.get("isolated"))
+        if not use_isolated and not close_running_browser(exe):
+            # 关不干净 (常驻后台/被别的进程占用): 强杀也可能立刻复活, 而新的代理
+            # 参数会被旧实例忽略。降级用独立配置目录打开 —— 保证"打得开、而且
+            # 一定走代理"; 调用方会把降级显示出来, 不让用户以为程序坏了。
+            use_isolated = True
+        if use_isolated:
             profile = RUNTIME / ("browser_profile_" + Path(exe).stem)
             profile.mkdir(parents=True, exist_ok=True)
             args += [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"]
-        else:
-            if not close_running_browser(exe):
-                raise RuntimeError("浏览器正在运行且无法自动关闭, 请手动关闭后重试")
         target = url or app.get("home") or "https://www.google.com"
         args.append(target)
     elif url:
