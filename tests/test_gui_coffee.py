@@ -540,6 +540,29 @@ def test_row_marks_flapping_node(win, qapp, monkeypatch):
     assert "[抖]" not in nm_ok.text(), "稳定节点不应带抖动标注"
 
 
+def test_apps_launch_closes_dialog_and_toasts(win, qapp, monkeypatch):
+    """点软件行: 立刻收起二级菜单, 并在主界面提示「正在打开 XX…」。
+
+    启动浏览器可能要先关旧实例 (数秒), 若弹窗不收起、提示被挡着,
+    用户会以为「点了完全没反应」(本次报障)。
+    """
+    import smart_tools
+    fake = {"name": "DemoApp", "exe": r"C:\Program Files\Demo\app.exe"}
+    monkeypatch.setattr(smart_tools, "load_apps", lambda: [fake])
+    launched = {}
+    monkeypatch.setattr(win.backend, "cmd_launch_app",
+                        lambda exe: launched.setdefault("exe", exe))
+
+    win.open_apps()
+    dlg = win._apps_dialog
+    assert not dlg.isHidden(), "打开后弹窗应是可见状态"
+
+    dlg._launch(fake["exe"])
+    assert launched["exe"] == fake["exe"], "启动命令必须转发给后端"
+    assert dlg.isHidden(), "点击后二级菜单必须收起 (回到一级界面)"
+    assert "DemoApp" in win.lbl_toast.text() and not win.lbl_toast.isHidden()
+
+
 def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
     net.set_delays(STANDARD_DELAYS)
     win.backend.cmd_test(remount=True)
