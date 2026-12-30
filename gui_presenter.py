@@ -134,5 +134,7 @@ def route_rows(results: list[dict], proxies: list[dict],
             "current": bool(current_name and name == current_name),
             # Google 可达性 (API 口径: 本轮测到了 Google 延迟) —— 列表逐行标出
             "g_ok": "G" in tags,
+            # 失效表节点 (连续失败达阈值): 排在候选末尾, 列表里也如实标注「停」
+            "dead": bool(p.get("_dead")),
         })
     return out
