@@ -95,6 +95,30 @@ def cmd_trigger(args) -> int:
     return 0
 
 
+def _http_get_to_file(url: str, dest: Path, timeout: float = 900) -> None:
+    """下载到本地: 优先 curl.exe (对重定向后的签名 URL 最稳), 其次 PowerShell。
+
+    注意 artifact 的 archive_download_url 首次 302 跳到签名地址后**不再需要**
+    Authorization —— urllib 自动跟随时会丢掉自定义头, 有的环境会因此 401,
+    curl/PowerShell 的处理更稳。
+    """
+    cmds = (
+        ["curl.exe", "-sL", "--max-time", str(int(timeout)), url, "-o", str(dest)],
+        ["powershell", "-NoProfile", "-Command",
+         f"Invoke-WebRequest -Uri '{url}' -OutFile '{dest}' -TimeoutSec {int(timeout)}"],
+    )
+    last = None
+    for cmd in cmds:
+        try:
+            r = subprocess.run(cmd, timeout=timeout + 60, capture_output=True)
+            if r.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
+                return
+            last = r.stderr.decode(errors="ignore")[:200]
+        except Exception as e:
+            last = str(e)
+    raise RuntimeError(f"下载失败: {last}")
+
+
 def _download_artifact(run: dict, out_dir: Path) -> Path:
     arts = api("GET", f"/actions/runs/{run['id']}/artifacts").get("artifacts", [])
     if not arts:
@@ -102,19 +126,9 @@ def _download_artifact(run: dict, out_dir: Path) -> Path:
     art = next((a for a in arts if a["name"] == "windoworld-windows-x64"), arts[0])
     out_dir.mkdir(parents=True, exist_ok=True)
     zpath = out_dir / (art["name"] + ".zip")
-    url = art["archive_download_url"]
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + get_token(),
-                                               "Accept": "application/vnd.github+json"})
-    resp = _open_req(req, timeout=600)
-    total = 0
-    with zpath.open("wb") as fh:
-        while True:
-            chunk = resp.read(1 << 20)
-            if not chunk:
-                break
-            fh.write(chunk)
-            total += len(chunk)
-    print(f"下载完成: {zpath} ({total / 1e6:.1f} MB)")
+    _http_get_to_file(art["archive_download_url"], zpath)
+    size_mb = zpath.stat().st_size / 1e6
+    print(f"下载完成: {zpath} ({size_mb:.1f} MB)")
     target = out_dir / art["name"]
     with zipfile.ZipFile(zpath) as zf:
         zf.extractall(target)
