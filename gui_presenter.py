@@ -11,7 +11,7 @@ App 只负责渲染。CLI 的状态展示以后要复用同一份口径时, 直�
 """
 from __future__ import annotations
 
-from proxy_common import as_delay, proxy_identity
+from proxy_common import as_delay, is_flapping, proxy_identity
 from proxy_test import min_delay, result_rank_key
 
 FAST_MS = 1000
@@ -136,5 +136,7 @@ def route_rows(results: list[dict], proxies: list[dict],
             "g_ok": "G" in tags,
             # 失效表节点 (连续失败达阈值): 排在候选末尾, 列表里也如实标注「停」
             "dead": bool(p.get("_dead")),
+            # 抖动 (近 5 轮绿红翻转≥3 次): 选线已降权, 列表标注「抖」
+            "flap": is_flapping(proxy_identity(p)),
         })
     return out

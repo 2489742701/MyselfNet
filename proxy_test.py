@@ -36,8 +36,8 @@ from proxy_common import (
     apply_config, as_delay, check_github_via_proxy, check_google_via_proxy, core_running,
     current_best, current_route, delay_test,
     group_now, load_proxies, load_state, log, mark_mounted, mount_best, mount_route,
-    PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, probe_exit,
-    proxy_identity, record_results, save_state, set_group, set_route_state, write_config,
+    PROBE_FAIL, PROBE_OK, PROBE_TIMEOUT, is_flapping, probe_exit,
+    proxy_identity, record_g_history, record_results, save_state, set_group, set_route_state, write_config,
 )
 from proxy_common import stop_core
 
@@ -285,11 +285,14 @@ def result_rank_key(r: dict, mode: str | None = None):
     both = len(_tags_of(r))
     d = _min_delay(r)
     mbps = r.get("mbps") or 0
+    # 抖动节点 (Google 可达性时绿时红) 一律降到候选末尾: 延迟再低也不主动选它
+    # (时好时坏触发不了连续失败, 失效表管不到, 只能在这里按历史降权)
+    flap = 1 if is_flapping(str(r.get("id") or "")) else 0
     if m == "download":
-        return (-(1 if mbps else 0), -mbps, -both, d)
+        return (flap, -(1 if mbps else 0), -mbps, -both, d)
     if m == "access":
-        return (-both, d, -(mbps or 0))
-    return (d, -both, -mbps)
+        return (flap, -both, d, -(mbps or 0))
+    return (flap, d, -both, -mbps)
 
 
 def pick_best(results: list[dict], mode: str | None = None) -> dict | None:
@@ -1023,6 +1026,14 @@ def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000
                      f"当前拉黑 {st_dead['total']} 个")
         except Exception as e:
             _log(f"更新失效表失败: {e}")
+
+        # 抖动历史: 时绿时红的节点记进 g_history.json, 之后选线排序自动避开
+        try:
+            n_flap = record_g_history(results)
+            if n_flap:
+                _log(f"抖动观察: 当前 {n_flap} 个节点 Google 可达性反复横跳, 已降级为不主动选用")
+        except Exception as e:
+            _log(f"记录抖动历史失败: {e}")
 
         if not any(r["ok"] for r in results):
             return _run_test_all_dead(ctx, results)

@@ -523,6 +523,23 @@ def test_row_gmark_red_green_scheme(win, qapp, net):
     assert t["accent_err"] in dlg._gmark_qss_off, "未达应为警示红"
 
 
+def test_row_marks_flapping_node(win, qapp, monkeypatch):
+    """抖动节点在列表中显示「[抖]」并说明降级原因 (绿红横跳的治理可见化)。"""
+    rows = [
+        {"name": "抖动节点", "delay_ms": 90, "site": "谷歌", "speed": "1 Mbps",
+         "current": False, "g_ok": True, "dead": False, "flap": True},
+        {"name": "稳定节点", "delay_ms": 100, "site": "谷歌", "speed": "1 Mbps",
+         "current": False, "g_ok": True, "dead": False, "flap": False},
+    ]
+    win.backend.nodes = lambda query="", limit=200: rows
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    nm_flap = dlg.row_labels["抖动节点"][0]
+    nm_ok = dlg.row_labels["稳定节点"][0]
+    assert "[抖]" in nm_flap.text() and "降级" in nm_flap.toolTip()
+    assert "[抖]" not in nm_ok.text(), "稳定节点不应带抖动标注"
+
+
 def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
     net.set_delays(STANDARD_DELAYS)
     win.backend.cmd_test(remount=True)

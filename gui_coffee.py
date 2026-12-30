@@ -612,9 +612,12 @@ class NodesDialog(BasePopupDialog):
         cur = bool(r.get("current"))
         ping = r.get("delay_ms")
         dead = bool(r.get("_dead"))
+        flapping = bool(r.get("flap"))
         disp = ("★ " if cur else "") + (name if len(name) <= 22 else name[:21] + "…")
         if dead:
             disp += " [停]"
+        elif flapping:
+            disp += " [抖]"
         sig = (disp, str(r.get("speed") or "—"),
                f"{ping}ms" if ping is not None else "—", bool(r.get("g_ok")))
         if self._row_sig.get(name) == sig:
@@ -622,8 +625,9 @@ class NodesDialog(BasePopupDialog):
         self._row_sig[name] = sig
         t = self.theme
         nm.setText(disp)
-        nm.setStyleSheet(f"color: {t['text_sub'] if dead else t['text_main']};")
-        nm.setToolTip("连续失败达到阈值, 已从自动选线中停用 (测通会自动恢复)" if dead else "")
+        nm.setStyleSheet(f"color: {t['text_sub'] if dead else (t['accent_warn'] if flapping else t['text_main'])};")
+        nm.setToolTip("连续失败达到阈值, 已从自动选线中停用 (测通会自动恢复)" if dead
+                      else ("Google 可达性反复横跳, 已降级为不主动选用" if flapping else ""))
         sl.setText(str(r.get("speed") or "—"))
         pl.setText(f"{ping}ms" if ping is not None else "—")
         pl.setStyleSheet(f"color: {_ping_color(t, ping)}; font-size: 11.5px; font-weight: 700;")

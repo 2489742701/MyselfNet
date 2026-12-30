@@ -728,3 +728,51 @@ def test_route_rows_marks_dead_nodes():
     by = {r["name"]: r for r in rows}
     assert by["正常"]["dead"] is False
     assert by["停用"]["dead"] is True, "失效标记必须透到列表行"
+
+
+# ---------------------------------------------------------------- 抖动判定与降权
+def test_flapping_detection_and_recovery(iso):
+    """抖动: 近 5 轮绿红横跳判抖; 稳定/全败/轮数不够都不算; 转稳后自动解除。"""
+    import proxy_common as pc
+
+    ident = "vless|x.com|443|uuid"
+
+    def seed(seq):
+        pc.save_g_history({ident: {"recent": list(seq)}})
+        return pc.is_flapping(ident)
+
+    assert seed([True, False, True, False, True]) is True      # 4 次翻转 → 抖
+    assert seed([True, True, True, True, True]) is False        # 稳定绿
+    assert seed([False, False, False, False, False]) is False   # 连续全败归失效表管
+    assert seed([True, False, True]) is False                   # 轮数不够, 不误伤
+    assert seed([True, False, True, True, True]) is False       # 转稳 → 自愈
+
+
+def test_flapping_nodes_rank_last(iso):
+    """选优排序: 抖动节点一律排到候选末尾 (延迟再低也不主动选它)。"""
+    import proxy_common as pc
+
+    pc.save_g_history({
+        "id-good": {"recent": [True] * 5},
+        "id-flap": {"recent": [True, False, True, False, True]},
+    })
+    rows = [
+        {"name": "稳定", "id": "id-good", "ok": True, "tags": ["G"], "delay_G": 500},
+        {"name": "抖动", "id": "id-flap", "ok": True, "tags": ["G"], "delay_G": 90},
+    ]
+    assert pt.rank_candidates(rows) == ["稳定", "抖动"], "抖动节点必须排到最后"
+    assert pt.pick_best(rows)["name"] == "稳定"
+
+
+def test_run_test_records_g_history(net, ensure_no_speed_task):
+    """每轮测速后按身份记录 Google 可达性 (供跨轮抖动判定)。"""
+    import proxy_common as pc
+
+    pc.G_HISTORY_FILE.unlink(missing_ok=True)
+    net.set_delays({"节点0": (150, None), "节点1": (300, 400), "节点2": (500, 600)})
+    res = pt.run_test(do_speed=False)
+    assert res["ok"]
+    hist = pc.load_g_history()
+    assert hist, "测速后必须写下抖动历史"
+    e = next(iter(hist.values()))
+    assert isinstance(e.get("recent"), list) and len(e["recent"]) == 1
