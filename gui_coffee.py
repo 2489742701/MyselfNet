@@ -14,13 +14,13 @@ import base64
 import threading
 import time
 from pathlib import Path   # 行按钮兜底名 (Path(exe).stem); 缺了会在点击时静默抛 NameError
-
-from PySide6.QtCore import Property, QEasingCurve, QObject, QPoint, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (Property, QEasingCurve, QObject, QPoint, QParallelAnimationGroup,
+    QPropertyAnimation, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
-    QVBoxLayout, QWidget,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from gui_backend import Backend
@@ -311,7 +311,9 @@ class BasePopupDialog(QDialog):
         layout.setSpacing(0)
 
         header = QFrame()
+        self._header = header               # 标题栏 = 拖动把手 (无边框窗口靠它移动)
         header.setObjectName("PopupHeader")
+        header.setCursor(Qt.CursorShape.OpenHandCursor)
         h_layout = QHBoxLayout(header)
         h_layout.setContentsMargins(12, 10, 12, 10)
         title_lbl = QLabel(title)
@@ -346,6 +348,27 @@ class BasePopupDialog(QDialog):
         self.apply_theme(theme)
         self._pop_group = None            # 圆滚滚弹出动画 (每次 show() 重放)
         self._back_group = None           # 返回键收起动画 (防重入)
+        self._drag_pos: QPoint | None = None
+
+    # ---- 无边框窗口拖动: 按住标题栏 (用户报障: "打开二级菜单之后也可以移动这个 app")
+    #      限定标题栏而不是整个窗口 —— 内容区有列表/滚动条, 全屏可拖会和滚动/点击打架。
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        try:
+            if self._header.geometry().contains(event.position().toPoint()):
+                self._drag_pos = (event.globalPosition().toPoint()
+                                  - self.frameGeometry().topLeft())
+        except Exception:
+            self._drag_pos = None
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        if self._drag_pos is not None and (event.buttons() & Qt.LeftButton):
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self._drag_pos = None
 
     def showEvent(self, event):
         """每次显示都重放弹出动画 (缩放过冲回弹 + 淡入)。"""
@@ -419,6 +442,14 @@ class NodesDialog(BasePopupDialog):
         self.backend = backend
         self.theme = dict(theme)
         self.row_buttons: dict[str, QPushButton] = {}     # 节点名 → 行按钮 (与列表一一对应)
+        self.row_labels: dict[str, tuple] = {}            # 节点名 → (名称/速度/延迟/G标) 子标签
+        self._row_qss_ready = False                       # 行样式只挂一次, 不逐行编译
+        self._placeholder: QLabel | None = None           # 空态占位行 (复用)
+        _t0 = self.theme                                 # G 标两种配色各备一份, 避免逐行格式化
+        self._gmark_qss_on = (f"color:#fff; background:{_t0['accent_on']}; border-radius:8px;"
+                              f" font-size:10px; font-weight:700;")
+        self._gmark_qss_off = (f"color:#fff; background:{_t0['bg_soft']}; border-radius:8px;"
+                               f" font-size:10px; font-weight:700;")
         self.mode_buttons: dict[str, QPushButton] = {}
         t = self.theme
 
@@ -507,82 +538,135 @@ class NodesDialog(BasePopupDialog):
         for m, b in self.mode_buttons.items():
             b.setChecked(m == mode)
 
+    @staticmethod
+    def _row_qss(t: dict) -> str:
+        """节点行统一样式 (整表只挂一次; 每行不再各自编译 QSS)。"""
+        return (
+            f"QPushButton.NodeRow {{ background: {t['bg_soft']}; border: 1px solid transparent;"
+            f" border-radius: 12px; padding: 0 8px; text-align: left; }}"
+            f"QPushButton.NodeRow:hover {{ background: {t['bg_soft_hover']}; }}"
+            f"QPushButton.NodeRow[current=\"true\"] {{ background: #FFFFFF;"
+            f" border-color: {t['primary']}; }}")
+
+    def _make_row(self, r: dict) -> QPushButton:
+        """新建一行 (仅在出现新节点时才调用)。"""
+        name = str(r.get("name") or "")
+        btn = QPushButton()
+        btn.setObjectName("NodeRow")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedHeight(42)
+        inner = QHBoxLayout(btn)
+        inner.setContentsMargins(6, 0, 6, 0)
+        gmark = QLabel("G")
+        gmark.setFixedSize(16, 16)
+        gmark.setAlignment(Qt.AlignCenter)
+        nm = QLabel()
+        nm.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        sl = QLabel()
+        pl = QLabel()
+        inner.addWidget(gmark)
+        inner.addWidget(nm, 1)
+        inner.addWidget(sl)
+        inner.addWidget(pl)
+        btn.clicked.connect(lambda _=False, n=name: self._pick(n))
+        self.row_labels[name] = (nm, sl, pl, gmark)
+        self._update_row(btn, r)
+        return btn
+
+    def _update_row(self, btn: QPushButton, r: dict) -> None:
+        """刷新一行的文本/配色 (不重建控件, 不逐行编译 QSS)。"""
+        name = str(r.get("name") or "")
+        parts = self.row_labels.get(name)
+        if not parts:
+            return
+        nm, sl, pl, gm = parts
+        t = self.theme
+        cur = bool(r.get("current"))
+        ping = r.get("delay_ms")
+        nm.setText(("★ " if cur else "") + (name if len(name) <= 22 else name[:21] + "…"))
+        sl.setText(str(r.get("speed") or "—"))
+        pl.setText(f"{ping}ms" if ping is not None else "—")
+        pl.setStyleSheet(f"color: {_ping_color(t, ping)}; font-size: 11.5px; font-weight: 700;")
+        gok = bool(r.get("g_ok"))
+        gm.setStyleSheet(self._gmark_qss_on if gok else self._gmark_qss_off)
+        gm.setToolTip("本节点本轮可通 Google" if gok else "本轮未测到 Google 延迟")
+        want = "true" if cur else "false"
+        if btn.property("current") != want:
+            btn.setProperty("current", want)
+            st = btn.style()
+            st.unpolish(btn)
+            st.polish(btn)
+
     def reload_rows(self):
-        """按后端真实数据重建节点列表 (排序由后端的当前选线模式决定: 延迟最低/访问最快/下载最快)。
+        """按后端最新数据刷新列表: **复用已有行**, 只增删差异部分 (切排序不再整表重建)。
 
-        行按钮存进 self.row_buttons (节点名 → 按钮), row_names 属性由它推导 (不另存一份)。
-        最多显示 MAX_NODE_ROWS 行 (结果多时全建按钮会卡界面); 搜索交给后端过滤。
+        用户报障「切换排序很卡」—— 100+ 节点时每行新建按钮/标签 + 编译 QSS,
+        在界面线程要 ~100ms; 现在只有新出现的行才建控件, 其余只改文本。
         """
-        for b in list(self.row_buttons.values()):
-            b.setParent(None)
-            b.deleteLater()
-        self.row_buttons.clear()
-        while self.list_layout.count():
-            it = self.list_layout.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
-
         q = self.ent_search.text().strip().lower()
         rows = self.backend.nodes(query=q, limit=MAX_NODE_ROWS)
         t = self.theme
-        for r in rows:
+        if not self._row_qss_ready:
+            self.list_host.setStyleSheet(self._row_qss(t))
+            self._row_qss_ready = True
+
+        wanted = {r["name"]: r for r in rows}
+
+        # 1) 删掉不再需要的行
+        for name, btn in list(self.row_buttons.items()):
+            if name not in wanted:
+                self.list_layout.removeWidget(btn)
+                btn.setParent(None)
+                btn.deleteLater()
+                del self.row_buttons[name]
+                self.row_labels.pop(name, None)
+
+        # 2) 新增缺失行 + 更新全部行内容; 顺序不符才挪位置
+        for idx, r in enumerate(rows):
             name = r["name"]
-            btn = QPushButton()
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setFixedHeight(42)
-            cur = bool(r.get("current"))
-            btn.setStyleSheet(
-                f"QPushButton {{ background: {'#FFFFFF' if cur else t['bg_soft']};"
-                f" border: 1px solid {t['primary'] if cur else 'transparent'};"
-                f" border-radius: 12px; padding: 0 8px; text-align: left; }}"
-                f"QPushButton:hover {{ background: {t['bg_soft_hover']}; }}")
-            inner = QHBoxLayout(btn)
-            inner.setContentsMargins(6, 0, 6, 0)
-            nm = QLabel(("★ " if cur else "") + (name if len(name) <= 22 else name[:21] + "…"))
-            nm.setStyleSheet(f"color: {t['text_main']}; font-size: 12px; font-weight: 600;")
-            ping = r.get("delay_ms")
-            pl = QLabel(f"{ping}ms" if ping is not None else "—")
-            pl.setStyleSheet(f"color: {_ping_color(t, ping)}; font-size: 11.5px; font-weight: 700;")
-            sl = QLabel(r.get("speed", "—"))
-            sl.setStyleSheet(f"color: {t['text_sub']}; font-size: 10.5px;")
-            gmark = QLabel("G")
-            gok = bool(r.get("g_ok"))
-            gmark.setFixedSize(16, 16)
-            gmark.setAlignment(Qt.AlignCenter)
-            gmark.setToolTip("本节点本轮可通 Google" if gok else "本轮未测到 Google 延迟")
-            gmark.setStyleSheet(
-                f"color:#fff; background:{t['accent_on'] if gok else t['bg_soft']};"
-                f" border-radius:8px; font-size:10px; font-weight:700;")
-            inner.addWidget(gmark)
-            inner.addWidget(nm, 1)
-            inner.addWidget(sl)
-            inner.addWidget(pl)
-            btn.clicked.connect(lambda _=False, n=name: self._pick(n))
-            self.list_layout.addWidget(btn)
-            self.row_buttons[name] = btn
-        total = self.backend.snapshot()["node_count"]
-        if rows:
-            self.lbl_count.setText(f"共 {total} 个可用节点" + ("（已搜索）" if q else ""))
-        else:
-            # 区分两种空态: 真的没有节点 vs 有节点但都还没测速 (选不了是正常的,
-            # 不是"崩了" —— 提示用户测速后就能选)
-            searched = bool(q)
-            if searched:
-                self.lbl_count.setText("没有匹配的节点")
-            elif total:
-                self.lbl_count.setText(f"共 {total} 个节点尚未测速，点「拉取测速」后即可选择")
+            btn = self.row_buttons.get(name)
+            if btn is None:
+                btn = self._make_row(r)
+                self.row_buttons[name] = btn
+                self.list_layout.insertWidget(idx, btn)
             else:
-                self.lbl_count.setText("暂无可用节点，请先点「拉取测速」")
-        # 空态占位: 列表完全空时给一行提示, 免得弹窗里一片空白像"崩了"
-        if not rows:
+                self._update_row(btn, r)
+                cur_idx = self.list_layout.indexOf(btn)
+                if 0 <= cur_idx != idx:
+                    self.list_layout.removeWidget(btn)
+                    self.list_layout.insertWidget(idx, btn)
+
+        # 3) 空态占位行 (复用一个实例)
+        has_ph = (self._placeholder is not None
+                  and self.list_layout.indexOf(self._placeholder) >= 0)
+        if rows:
+            if has_ph:
+                self.list_layout.removeWidget(self._placeholder)
+                self._placeholder.setParent(None)
+                self._placeholder.deleteLater()
+                self._placeholder = None
+                has_ph = False
+        elif not has_ph:
+            total = self.backend.snapshot()["node_count"]
             ph = QLabel("⏳ 节点测速后显示在这里" if total else
                         "没有节点，请回到主界面点「拉取测速」")
             ph.setAlignment(Qt.AlignCenter)
             ph.setStyleSheet(f"color: {t['text_sub']}; font-size: 12px; padding: 24px 0;")
             self.list_layout.addWidget(ph)
+            self._placeholder = ph
+            has_ph = True
+        total = self.backend.snapshot()["node_count"]
+        if rows:
+            self.lbl_count.setText(f"共 {total} 个可用节点" + ("（已搜索）" if q else ""))
+        else:
+            if q:
+                self.lbl_count.setText("没有匹配的节点")
+            elif total:
+                self.lbl_count.setText(f"共 {total} 个节点尚未测速，点「拉取测速」后即可选择")
+            else:
+                self.lbl_count.setText("暂无可用节点，请先点「拉取测速」")
         self.update_mode_buttons()
+
 
     def _pick(self, name: str):
         """点了某个节点行: 转发给后端手动选线, 并关掉弹窗 (参考稿行为)。"""
