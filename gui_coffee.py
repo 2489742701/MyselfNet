@@ -80,6 +80,8 @@ def _pop_anim(dialog) -> QPropertyAnimation:
     过冲 = OutBack 的曲线超过 1 再落回来, 面板视觉上像果冻一样鼓一下再收住。
     """
     geo = dialog.frameGeometry()
+    # setFixedSize 会把尺寸动画钉死 (resize 被钳制): 先解除固定, 动画结束再锁回。
+    dialog._lock_size(False)
 
     a_size = QPropertyAnimation(dialog, b"size")
     a_size.setDuration(260)
@@ -103,6 +105,7 @@ def _pop_anim(dialog) -> QPropertyAnimation:
     group = QParallelAnimationGroup(dialog)
     group.addAnimation(a_size)
     group.addAnimation(a_fade)
+    group.finished.connect(lambda: dialog._lock_size(True))
     return group
 
 
@@ -112,6 +115,7 @@ def _back_anim(dialog) -> QParallelAnimationGroup:
     与 _pop_anim 对称: 打开是果冻鼓开 (OutBack), 返回是果冻咽下去 (InBack), Q 弹不生硬。
     """
     geo = dialog.frameGeometry()
+    dialog._lock_size(False)   # 同 _pop_anim: 不解除固定, 缩放会被 Qt 钳掉
 
     a_size = QPropertyAnimation(dialog, b"size")
     a_size.setDuration(240)
@@ -299,6 +303,7 @@ class BasePopupDialog(QDialog):
         self.setModal(False)
         self.setFixedSize(*size)
         self._base_size = tuple(size)     # 动画缩放后要能复位回的基准尺寸
+        self.anim_enabled = True          # 「界面动效」开关 (设置里可关, 打开时由主窗注入)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -370,6 +375,20 @@ class BasePopupDialog(QDialog):
         super().mouseReleaseEvent(event)
         self._drag_pos = None
 
+    def _lock_size(self, lock: bool = True):
+        """锁定/解锁窗口尺寸。
+
+        setFixedSize 的含义是最小=最大=该尺寸, Qt 会钳掉一切 resize() ——
+        缩放动画 (QPropertyAnimation(b"size")) 因此完全失效 (实测宽度恒定)。
+        所以动画前解锁, 动画结束后锁回; setFixedSize 自带一次 resize 到基准,
+        顺带把被中途 stop 留下的半截尺寸复位干净。
+        """
+        if lock:
+            self.setFixedSize(*self._base_size)
+        else:
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)   # = QWIDGETSIZE_MAX
+
     def showEvent(self, event):
         """每次显示都重放弹出动画 (缩放过冲回弹 + 淡入)。"""
         super().showEvent(event)
@@ -378,6 +397,8 @@ class BasePopupDialog(QDialog):
         self.setFixedSize(*self._base_size)
         if self._pop_group is not None:
             self._pop_group.stop()
+        if not self.anim_enabled:
+            return                      # 「界面动效」关闭: 复位后直接全尺寸显示, 无缩放
         self._pop_group = _pop_anim(self)
         self._pop_group.start()
 
@@ -709,6 +730,22 @@ class SettingsDialog(BasePopupDialog):
         rl.addWidget(self.btn_autostart)
         self.body_layout.addWidget(row)
 
+        row_anim = QFrame()
+        row_anim.setStyleSheet(f"background: {t['bg_soft']}; border-radius: 12px;")
+        ra = QHBoxLayout(row_anim)
+        ra.setContentsMargins(12, 8, 12, 8)
+        lbl_anim = QLabel("界面动效")
+        lbl_anim.setStyleSheet(f"color: {t['text_main']}; font-size: 12.5px; font-weight: 600;")
+        lbl_anim.setToolTip("打开二级菜单时的居中缩放放大动效 (可关闭)")
+        self.btn_animation = QPushButton("开")
+        self.btn_animation.setFixedSize(46, 24)
+        self.btn_animation.setCursor(Qt.PointingHandCursor)
+        self.btn_animation.clicked.connect(self._toggle_animation)
+        ra.addWidget(lbl_anim)
+        ra.addStretch()
+        ra.addWidget(self.btn_animation)
+        self.body_layout.addWidget(row_anim)
+
         self.btn_shortcut = QPushButton("创建桌面快捷方式")
         self.btn_shortcut.clicked.connect(self.backend.cmd_make_shortcut)
         self.btn_shortcut.setCursor(Qt.PointingHandCursor)
@@ -779,6 +816,11 @@ class SettingsDialog(BasePopupDialog):
         cur = bool(self.backend.snapshot()["autostart"])
         self.backend.cmd_autostart(not cur)
 
+    def _toggle_animation(self):
+        """点「界面动效」开关: 与自启同一模式, 取反后交 cmd_set_animation 持久化。"""
+        cur = bool(self.backend.snapshot().get("animation", True))
+        self.backend.cmd_set_animation(not cur)
+
     def _run_regression(self):
         """「立即回归检查」: 后台线程跑 run_regression(manual), 日志流自动显示结论。"""
         self.btn_regression.setEnabled(False)
@@ -799,7 +841,14 @@ class SettingsDialog(BasePopupDialog):
         self.btn_autostart.setStyleSheet(
             f"QPushButton {{ background: {t['primary'] if on else '#D6C8BA'};"
             f" color: {'#FFFBF7' if on else t['text_main']}; border-radius: 12px;"
-            f" font-size: 11.5px; font-weight: 700; }}")        # 日志只显示真的: 后端事件流 (没有写死的假日志)
+            f" font-size: 11.5px; font-weight: 700; }}")
+        anim = bool(snap.get("animation", True))
+        self.btn_animation.setText("开" if anim else "关")
+        self.btn_animation.setStyleSheet(
+            f"QPushButton {{ background: {t['primary'] if anim else '#D6C8BA'};"
+            f" color: {'#FFFBF7' if anim else t['text_main']}; border-radius: 12px;"
+            f" font-size: 11.5px; font-weight: 700; }}")
+        # 日志只显示真的: 后端事件流 (没有写死的假日志)
         tail = "\n".join(logs[-60:])
         if self.txt_log.toPlainText() != tail:
             self.txt_log.setPlainText(tail)
@@ -1495,6 +1544,11 @@ class CoffeeWindow(QWidget):
         先 adjustSize 拿到真实大小, 再按父窗口几何求中心; 最后钳制在屏幕可用区内,
         避免超大列表/副屏组合下被顶出屏幕。
         """
+        try:
+            # 「界面动效」开关 (设置里可关): 打开时注入; 关掉后弹窗立即全尺寸出现
+            dlg.anim_enabled = bool(self.backend.snapshot().get("animation", True))
+        except Exception:
+            pass
         try:
             dlg.adjustSize()
         except Exception:
