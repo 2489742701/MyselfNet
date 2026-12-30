@@ -141,7 +141,6 @@ jobs:
           python -m nuitka --standalone --assume-yes-for-downloads `
             --enable-plugin=pyside6 `
             --include-qt-plugins=essential `
-            --noinclude-pyi-files=unittest `
             --windows-console-mode=disable `
             --windows-icon-from-ico=assets/windoworld.ico `
             --output-dir=dist_nuitka `
