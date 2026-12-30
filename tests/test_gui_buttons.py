@@ -251,18 +251,21 @@ def test_autostart_toggle_calls_launcher_and_logs(app, qapp, net, monkeypatch, t
     monkeypatch.setattr(app_launcher, "apply_actions",
                         lambda **kw: asked.update(kw) or {"installed": ""})
 
-    # 自适应初始状态: 真实机器上计划任务可能已存在, 直接 setChecked(True) 不会被触发
-    want = not app.chk_autostart.isChecked()
-    app.chk_autostart.setChecked(want)
+    # 显式固定初值再触发 —— 不能依赖运行环境上报的状态 (App 构造时读一次真实
+    # status(); CI runner 与本地机器的读数可能不同, 会让 setChecked 无变化而不发 toggled)
+    app.chk_autostart.blockSignals(True)
+    app.chk_autostart.setChecked(False)
+    app.chk_autostart.blockSignals(False)
+    app.chk_autostart.setChecked(True)          # 明确"开启"
     assert pump_until(qapp, lambda: bool(asked), timeout=8) is True
-    assert asked.get("autostart") is want
-    word = "开启" if want else "关闭"
-    assert f"开机自启已{word}" in logs(app), f"日志未反映开机自启{word}: {logs(app)!r}"
+    assert asked.get("autostart") is True
+    assert "开机自启已开启" in logs(app), f"日志未反映开机自启开启: {logs(app)!r}"
 
     asked.clear()
-    app.chk_autostart.setChecked(not want)
+    app.chk_autostart.setChecked(False)         # 明确"关闭"
     assert pump_until(qapp, lambda: bool(asked), timeout=8) is True
-    assert asked.get("autostart") is (not want)
+    assert asked.get("autostart") is False
+    assert "开机自启已关闭" in logs(app), f"日志未反映开机自启关闭: {logs(app)!r}"
 
 
 # ---------------------------------------------------------------- 桌面快捷方式
