@@ -102,18 +102,28 @@ def _http_get_to_file(url: str, dest: Path, timeout: float = 900) -> None:
     Authorization —— urllib 自动跟随时会丢掉自定义头, 有的环境会因此 401,
     curl/PowerShell 的处理更稳。
     """
+    # PowerShell 实测可下 (Invoke-WebRequest 对 302 签名地址处理可靠); curl 兜底。
+    # 必须校验大小: 有的客户端会把错误页/空响应也当成功写下 0 字节。
     cmds = (
-        ["curl.exe", "-sL", "--max-time", str(int(timeout)), url, "-o", str(dest)],
         ["powershell", "-NoProfile", "-Command",
          f"Invoke-WebRequest -Uri '{url}' -OutFile '{dest}' -TimeoutSec {int(timeout)}"],
+        ["curl.exe", "-sL", "--fail", "--max-time", str(int(timeout)),
+         url, "-o", str(dest)],
     )
+    min_size = 1 << 20          # 正常包 ~96MB, 1MB 下限足够挡掉错误页
     last = None
     for cmd in cmds:
         try:
+            if dest.exists():
+                dest.unlink()
             r = subprocess.run(cmd, timeout=timeout + 60, capture_output=True)
-            if r.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
+            ok = (r.returncode == 0 and dest.exists()
+                  and dest.stat().st_size >= min_size)
+            if ok:
                 return
-            last = r.stderr.decode(errors="ignore")[:200]
+            last = (f"rc={r.returncode} size="
+                    f"{dest.stat().st_size if dest.exists() else 0} "
+                    f"{r.stderr.decode(errors='ignore')[:160]}")
         except Exception as e:
             last = str(e)
     raise RuntimeError(f"下载失败: {last}")
