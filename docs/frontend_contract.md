@@ -78,6 +78,7 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
   },
   "system_proxy": {"on": false, "server": "127.0.0.1:7890"},
   "autostart": false,            // 开机自启 (读 app_launcher.status())
+  "animation": true,             // 界面动效 (设置里可关; 影响二级菜单居中缩放弹出)
   "mode": {
     "id": "latency",             // "latency"(默认) | "access" | "download"
     "label": "延迟最低",
@@ -170,6 +171,7 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | `cmd_update_status() -> dict` | 版本信息：`running`（运行版本）/`installed`（安装目录版本）/`needs_install`/`update_available`/`install_dir` | 设置弹窗版本行 |
 | `cmd_install_update()` | 软件内更新：把当前运行的完整文件覆盖安装到 %LOCALAPPDATA%\Programs\windoworld（output/runtime 用户数据保留） | 源码运行 → `msg`「开发模式无需安装」 |
 | `cmd_autostart(on)` | 开机自启 | `app_launcher.apply_actions(autostart=)` |
+| `cmd_set_animation(on)` | 界面动效开关（默认开） | `save_state({"animation": ...})`，下次打开弹窗生效 |
 | `cmd_make_shortcut()` | 创建桌面 + 开始菜单快捷方式 | |
 | `cmd_add_custom_routes(text) -> (added, failed)` | 粘贴 URI/订阅 → `proxy_common.add_custom_routes` | 同步返回计数 |
 | `startup()` | 启动自动化（数据过期抓取 → 自动测速 → 启动核心 → 定时任务） | 前端窗口显示后调一次（`auto=True`）；首次使用（无测速结果）忙碌文案为「首次初始化中…（抓取节点+全量测速, 最长约15分钟）」 |
@@ -226,6 +228,7 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | （新增）选线模式 3 选 1 | `NodesDialog.mode_buttons` | `snapshot()["mode"]["options"]`, `cmd_set_mode` |
 | （新增）搜索 / ⟳ 重新测速 / ＋ 自定义线路 | `ent_search` / `btn_retest` / `btn_custom` | `nodes(query)`, `cmd_retest_click()`, `cmd_add_custom_routes` |
 | 设置弹窗：开机自启开关 | `SettingsDialog.btn_autostart` | `cmd_autostart(on)`（真写计划任务） |
+| （新增）设置弹窗：界面动效开关 | `SettingsDialog.btn_animation` | `cmd_set_animation(on)`（持久化 state.json） |
 | 设置弹窗：创建桌面快捷方式 | `SettingsDialog.btn_shortcut` | `cmd_make_shortcut()` |
 | （新增）打开 Edge（走代理） | `SettingsDialog.btn_edge` | `cmd_launch_browser()` |
 | （新增）软件盒行 + 软件盒子弹窗 | `btn_apps` / `AppsDialog` | `cmd_apps` / `cmd_add_app` / `cmd_remove_app` / `cmd_launch_app` |

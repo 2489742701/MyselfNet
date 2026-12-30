@@ -308,6 +308,7 @@ class Backend:
             },
             "system_proxy": {"on": sp_on, "server": server},
             "autostart": _autostart_on(),
+            "animation": _animation_on(),
             "mode": {"id": mode, "label": pt.MODE_LABELS.get(mode, mode),
                      "options": MODE_OPTIONS},
             "test": {
@@ -1180,6 +1181,12 @@ class Backend:
         self._run_async("", work, "backend-autostart", done=lambda: self._emit("status"),
                         on_error="!! 设置开机自启失败: {what}")
 
+    def cmd_set_animation(self, on: bool) -> None:
+        """开/关二级菜单的居中缩放动效 (持久化到 state.json, 下次打开生效)。"""
+        save_state({"animation": bool(on)})
+        self._log(f"✓ 界面动效已{'开启' if on else '关闭'}")
+        self._emit("status")
+
     def cmd_make_shortcut(self) -> None:
         """创建桌面 + 开始菜单快捷方式。"""
 
@@ -1458,3 +1465,11 @@ def _autostart_on() -> bool:
         return bool(app_launcher.status().get("autostart"))
     except Exception:
         return False
+
+
+def _animation_on() -> bool:
+    """界面动效开关: 默认开 (老 state.json 没这个字段时按开处理)。"""
+    try:
+        return bool(load_state().get("animation", True))
+    except Exception:
+        return True

@@ -74,8 +74,9 @@ def _wait_idle(win, qapp, timeout=15.0) -> bool:
 # ---------------------------------------------------------------- 契约
 def test_contract_snapshot_shape_and_doc(win):
     snap = win.backend.snapshot()
-    assert set(snap) == {"version", "core", "google", "system_proxy", "autostart", "mode",
-                         "test", "speed", "traffic", "fetch", "busy", "launching", "node_count"}
+    assert set(snap) == {"version", "core", "google", "system_proxy", "autostart", "animation",
+                         "mode", "test", "speed", "traffic", "fetch", "busy", "launching",
+                         "node_count"}
     assert snap["version"] == gui_backend.CONTRACT_VERSION
     assert set(snap["core"]) >= {"running", "route", "best", "tags", "delay_ms",
                                  "speed_mbps", "route_text", "stats_text"}
@@ -97,7 +98,7 @@ def test_contract_snapshot_shape_and_doc(win):
         assert ev in doc, f"契约文档缺少事件 {ev}"
     for cmd in ("cmd_start", "cmd_stop", "cmd_toggle_power", "cmd_global", "cmd_fetch_and_test",
                 "cmd_test", "cmd_cancel_test", "cmd_retest_click", "cmd_set_mode",
-                "cmd_select_node", "cmd_launch_browser", "cmd_autostart",
+                "cmd_select_node", "cmd_launch_browser", "cmd_autostart", "cmd_set_animation",
                 "cmd_make_shortcut", "cmd_add_custom_routes", "cmd_test_click"):
         assert cmd in doc and hasattr(win.backend, cmd), f"契约命令 {cmd} 缺失"
 
@@ -433,6 +434,8 @@ def test_nodes_dialog_opens_centered_on_main_window(win, qapp, net):
     assert _wait_idle(win, qapp)
     win.open_nodes()
     dlg = win._nodes_dialog
+    # 打开带缩放动画: 等动画结束 (尺寸回到基准) 再验居中, 否则首帧 0.6× 会偏
+    pump_until(qapp, lambda: dlg.size().width() == dlg._base_size[0], timeout=5)
     assert abs((dlg.x() + dlg.width() / 2) - (win.x() + win.width() / 2)) <= 4
     assert abs((dlg.y() + dlg.height() / 2) - (win.y() + win.height() / 2)) <= 4
 
@@ -562,3 +565,49 @@ def test_titlebar_has_settings_minimize_close(win, qapp):
     win.btn_min.click()
     for _ in range(5):
         qapp.processEvents()
+
+
+# ---------------------------------------------------------------- 弹窗动效 (居中缩放弹出 + 开关)
+def test_popup_zoom_animation_actually_scales(win, qapp):
+    """打开二级菜单必须真的「从中间放大」: 过程中能采样到小于基准的宽度。
+
+    历史 bug: setFixedSize 把 QPropertyAnimation(b"size") 钉死, 动画形同虚设
+    (用户只看到淡入, 没有缩放) —— 这条用例把真实缩放锁住。
+    """
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    base = dlg._base_size[0]          # 基准尺寸; 不能取 show 后的瞬时尺寸 (首帧已是 0.6×)
+    widths = []
+    for _ in range(12):
+        qapp.processEvents()
+        time.sleep(0.03)
+        widths.append(dlg.size().width())
+    assert min(widths) < base - 1, f"弹出动画没有缩放 (全程最小 {min(widths)}px, 基准 {base}px)"
+    assert dlg.size().width() == base, "动画结束后应复位到基准尺寸"
+
+
+def test_popup_animation_can_be_disabled(win, qapp):
+    """「界面动效」开关关闭: 直出全尺寸、不缩放 (state → 快照 → 注入弹窗)。"""
+    pc.save_state({"animation": False})
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    assert dlg.anim_enabled is False
+    assert dlg._pop_group is None, "关闭动效不应创建动画组"
+    base = dlg.size().width()
+    for _ in range(6):
+        qapp.processEvents()
+        time.sleep(0.05)
+    assert dlg.size().width() == base, "关闭动效后窗口应保持基准尺寸, 无缩放过程"
+
+
+def test_settings_animation_switch_persists(win, qapp):
+    """设置里的「界面动效」开关: 点击翻转并持久化到 state.json。"""
+    win.open_settings()
+    dlg = win._settings_dialog
+    assert dlg.btn_animation.text() == "开", "默认应为开"
+    dlg.btn_animation.click()
+    assert pump_until(qapp, lambda: dlg.btn_animation.text() == "关", timeout=5)
+    assert pc.load_state().get("animation") is False, "开关状态必须持久化"
+    dlg.btn_animation.click()
+    assert pump_until(qapp, lambda: dlg.btn_animation.text() == "开", timeout=5)
+    assert pc.load_state().get("animation") is True
