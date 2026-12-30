@@ -37,6 +37,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
+          # UPX: 体积最大杠杆 (Qt/Python 组件普遍压 40-60%)
+          choco install upx -y
 
       - name: Download mihomo core (runner 直连, 免本地传大文件)
         shell: pwsh

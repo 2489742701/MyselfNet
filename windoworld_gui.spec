@@ -87,7 +87,8 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=False,
+    # UPX 是体积最大杠杆 (Qt/Python DLL 普遍能压 40-60%); CI 用 choco 装 upx.exe
+    upx=True,
     console=False,
     disable_windowed_traceback=True,
     argv_emulation=False,
@@ -102,8 +103,8 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=False,
-    upx_exclude=[],
+    upx=True,
+    upx_exclude=[],      # smoke/回归任一失败即可发现敏感件被压坏, 届时再逐个加入排除
     name='windoworld',
 )
 
@@ -116,3 +117,19 @@ if _core_src.exists():
     _core_dst.parent.mkdir(parents=True, exist_ok=True)
     _shutil.copy2(_core_src, _core_dst)
     print(f'core copied: {_core_dst}')
+
+# ---- 瘦身: 界面只用到 QtWidgets/Core/Gui/Network; QML/Quick/PDF 整包用不到,
+# 但它们会随 PySide6 依赖被拖进来 (~18MB)。这里直接删掉, 属确定性收益。
+_PYSIDE_DIR = _pathlib.Path(SPECPATH) / 'dist' / 'windoworld' / '_internal' / 'PySide6'
+if _PYSIDE_DIR.exists():
+    _DROP_PREFIX = ("Qt6Quick", "Qt6Qml", "Qt6Pdf")
+    for _p in list(_PYSIDE_DIR.iterdir()):
+        if _p.name.startswith(_DROP_PREFIX):
+            try:
+                if _p.is_dir():
+                    _shutil.rmtree(_p)
+                else:
+                    _p.unlink()
+                print(f"[slim] removed {_p.name}")
+            except Exception as _e:      # 单个删不掉不影响打包
+                print(f"[slim] skip {_p.name}: {_e}")
