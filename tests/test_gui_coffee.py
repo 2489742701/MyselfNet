@@ -563,6 +563,26 @@ def test_apps_launch_closes_dialog_and_toasts(win, qapp, monkeypatch):
     assert "DemoApp" in win.lbl_toast.text() and not win.lbl_toast.isHidden()
 
 
+def test_popup_has_live_status_area(win, qapp, net):
+    """二级菜单头部自带状态区: 胶囊文案与 G 三态都和主窗同步。
+
+    主窗口被二级菜单挡住时, 用户最关心的「现在在做什么」仍然可见 (用户要求)。
+    """
+    net.set_exit({"节点0": True})
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    # showEvent 已刷一次: 顶部胶囊与主窗同一文案、同一可见性
+    assert dlg.lbl_pop_status.text() == win.lbl_status.text()
+    assert not dlg.lbl_pop_status.isHidden()
+    assert dlg.lbl_g.isHidden() == win.lbl_google.isHidden()
+
+    # 出网复核出结论后, 主窗 G 亮起 → 弹窗的 G 跟着亮 (事件驱动 + 渲染同步)
+    win.backend.refresh_google()
+    assert pump_until(qapp, lambda: not win.lbl_google.isHidden(), timeout=8)
+    win._render()
+    assert not dlg.lbl_g.isHidden(), "有结论时弹窗的 G 必须显示"
+
+
 def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
     net.set_delays(STANDARD_DELAYS)
     win.backend.cmd_test(remount=True)
