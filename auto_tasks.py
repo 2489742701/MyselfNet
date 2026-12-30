@@ -109,12 +109,26 @@ def mark_fetched_today() -> None:
                 "auto_last_fetch_at": time.time()})
 
 
+#: 界面可挂上来的逐源抓取进度钩子 (gui_backend.startup 设置/摘除); None = 不报
+fetch_progress_hook = None
+
+
 def do_fetch() -> bool:
     """抓取最新节点 (进程内直接调用 fetch_nodes, 打包后也能用)。"""
     try:
         from fetch_nodes import run_fetch as _fetch
+
+        def _p(m):
+            alog(m)
+            hook = fetch_progress_hook      # 界面挂上来时逐源上报, 让胶囊看得出推进
+            if hook is not None:
+                try:
+                    hook(m)
+                except Exception:
+                    pass
+
         stats = _fetch(days=5, max_articles=2, outdir=str(ROOT / "output"),
-                       log_fn=alog)   # 逐源进度进日志 (界面「运行日志」可见)
+                       log_fn=_p)   # 逐源进度进日志 (界面「运行日志」可见)
         n = stats.get("_total_uris", 0)
         # 成功判定要看**所有**来源: 不只是 URI, 还有直接抓到的 clash 节点
         # 和 singbox outbound。只看 URI 的话, 某天机场全改发 clash 订阅
