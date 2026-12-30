@@ -604,17 +604,36 @@ def write_outputs(outdir: Path, uris: list[str], clash_proxies: list[dict],
 
 
 # ---------------------------------------------------------------- 主流程
-def run_fetch(days: int = 5, max_articles: int = 2, outdir: str = "output") -> dict:
-    """执行一次完整抓取并写出 output/ 文件, 返回统计。可被 GUI/打包程序直接调用。"""
+def run_fetch(days: int = 5, max_articles: int = 2, outdir: str = "output",
+              log_fn=None) -> dict:
+    """执行一次完整抓取并写出 output/ 文件, 返回统计。可被 GUI/打包程序直接调用。
+
+    log_fn: 逐源汇报进度 (每个源抓前/抓后各一行)。免费源很慢, 没有进度看起来像卡死,
+    所以启动自动化会把它接到界面上。
+    """
+
+    def step(name, fn, *a, **k):
+        if log_fn:
+            log_fn(f"抓取: {name}…")
+        try:
+            r = fn(*a, **k)
+        except Exception as e:
+            if log_fn:
+                log_fn(f"抓取: {name} 失败 ({type(e).__name__})")
+            raise
+        if log_fn:
+            log_fn(f"抓取: {name} 完成")
+        return r
+
     global TODAY
     TODAY = dt.date.today()
     session = requests.Session()
     stats = {
-        "apis_github": fetch_source_apis(session),
-        "freeclashnode": fetch_source_fcn(session, max_articles, days),
-        "alvin9999_wiki": fetch_source_wiki(session),
-        "mibei77": fetch_source_mibei(session, max_articles, days),
-        "pawdroid": fetch_source_pawdroid(session),
+        "apis_github": step("GitHub 免费 API", fetch_source_apis, session),
+        "freeclashnode": step("freeclashnode", fetch_source_fcn, session, max_articles, days),
+        "alvin9999_wiki": step("Alvin 维基百科", fetch_source_wiki, session),
+        "mibei77": step("mibei77", fetch_source_mibei, session, max_articles, days),
+        "pawdroid": step("pawdroid", fetch_source_pawdroid, session),
     }
 
     all_uris = (stats["apis_github"]["uris"] + stats["freeclashnode"]["uris"]

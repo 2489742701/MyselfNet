@@ -113,7 +113,8 @@ def do_fetch() -> bool:
     """抓取最新节点 (进程内直接调用 fetch_nodes, 打包后也能用)。"""
     try:
         from fetch_nodes import run_fetch as _fetch
-        stats = _fetch(days=5, max_articles=2, outdir=str(ROOT / "output"))
+        stats = _fetch(days=5, max_articles=2, outdir=str(ROOT / "output"),
+                       log_fn=alog)   # 逐源进度进日志 (界面「运行日志」可见)
         n = stats.get("_total_uris", 0)
         # 成功判定要看**所有**来源: 不只是 URI, 还有直接抓到的 clash 节点
         # 和 singbox outbound。只看 URI 的话, 某天机场全改发 clash 订阅

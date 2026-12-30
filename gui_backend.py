@@ -184,6 +184,18 @@ class Backend:
                 self.busy_label = ""
         self._emit("status")
 
+    def _set_busy_label(self, label: str) -> None:
+        """只刷新"正在忙什么"的文案 (计数不变) —— 长流程分阶段汇报用。
+
+        启动自动化可能连续几分钟 (抓节点/测速/起核心), 只显示一句"启动中…"
+        用户会以为卡死; 分阶段写清在做什么, 配合日志才看得出它在推进。
+        """
+        with self._state_lock:
+            if self.busy_ops <= 0:
+                return
+            self.busy_label = label
+        self._emit("status")
+
     # ------------------------------------------------------------ 后台任务封装
     def _run_async(self, label: str, fn, name: str,
                    done=None, on_error: str = "!! {what}") -> None:
@@ -1263,7 +1275,13 @@ class Backend:
 
     def _do_startup(self) -> None:
         """startup() 的实际内容 (已在后台线程里): 抓取 → 自动测速 → 启动核心 → 定时任务。"""
-        from auto_tasks import AutoScheduler, ensure_fresh
+        from auto_tasks import AutoScheduler, ensure_fresh, set_log_sink
+        # 自动任务的日志要进界面「运行日志」, 否则抓取在干什么用户看不到
+        try:
+            set_log_sink(lambda m: self._log(m))
+        except Exception:
+            pass
+        self._set_busy_label("抓取节点中…")
         try:
             from proxy_common import detect_foreign_core
             if detect_foreign_core():
@@ -1279,6 +1297,7 @@ class Backend:
             self._emit("nodes")
         has_nodes = any(r.get("ok") for r in self._load_results())
         if not has_nodes or self._results_stale():
+            self._set_busy_label("自动测速中… (节点多时最长约15分钟)")
             if not has_nodes:
                 self._log("首次初始化: 没有测速结果, 开始全量测速 (节点多时最长约15分钟, "
                           "请耐心等待, 进度条会实时更新)…")
@@ -1294,6 +1313,7 @@ class Backend:
             else:
                 self._log("!! 测速超时, 按当前线路继续")
         if not core_running():
+            self._set_busy_label("启动代理核心中…")
             proxies = load_proxies()
             if proxies:
                 names = [p["name"] for p in proxies]
@@ -1308,6 +1328,7 @@ class Backend:
                     else:
                         self._log("!! 自动启动核心失败")
         else:
+            self._set_busy_label("对齐当前线路中…")
             try:
                 ok_mnt, mnt_name = pt.ensure_latest_mounted(log_fn=self._log)
                 if ok_mnt and mnt_name:
