@@ -123,6 +123,7 @@ class Backend:
         self._power_inflight = False          # 电源按钮防重入 (决策放在异步线程)
         self._last_auto_switch = 0.0          # 运行中"Google 不可达→自动换线"的冷却锚点
         self._auto_switching = False          # 自动换线防重入
+        self._nodes_cache = None              # (查询,模式,结果指纹) → 线路行缓存 (见 nodes())
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -341,15 +342,29 @@ class Backend:
         """契约 §3 的「线路列表」: [{'name','delay_ms','site','speed','current'}]。
 
         query: 子串过滤 (忽略大小写); limit: 最多返回多少行 (按当前选线模式排序后的前 N 条)。
+        结果按 (查询, 选线模式, 测速结果文件指纹) 缓存: 切回原排序/重复打开弹窗直接命中,
+        只有真的重新测速 (结果文件变) 才重算 —— "默认先缓存起来"。
         """
+        q = (query or "").strip().lower()
+        try:
+            fst = pc.RESULT_FILE.stat()
+            rkey = (fst.st_mtime_ns, fst.st_size)
+        except Exception:
+            rkey = None
+        key = (q, pt.get_select_mode(), rkey)
+        cache = self._nodes_cache
+        if cache and cache[0] == key:
+            rows = cache[1]
+            return rows[:limit] if limit else rows
         try:
             local = load_proxies()
         except Exception:
             local = []
-        st = load_state()
-        cur = self.live_route or str(st.get("route") or "") or str(st.get("best") or "")
+        stt = load_state()
+        cur = self.live_route or str(stt.get("route") or "") or str(stt.get("best") or "")
         rows = gui_presenter.route_rows(self._load_results(), local, cur,
-                                        (query or "").strip().lower(), pt.get_select_mode())
+                                        q, pt.get_select_mode())
+        self._nodes_cache = (key, rows)
         return rows[:limit] if limit else rows
 
     # ------------------------------------------------------------ 轮询: 核心存活 / 实际线路
