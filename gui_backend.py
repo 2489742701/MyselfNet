@@ -121,6 +121,8 @@ class Backend:
         self._probe_route = None
         self._probe_lock = threading.Lock()   # 探测序号/在途标记跨线程 (轮询 vs 界面)
         self._power_inflight = False          # 电源按钮防重入 (决策放在异步线程)
+        self._last_auto_switch = 0.0          # 运行中"Google 不可达→自动换线"的冷却锚点
+        self._auto_switching = False          # 自动换线防重入
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -460,8 +462,49 @@ class Backend:
                 self._probe_inflight = None
                 self._probe_verdict = str(verdict)
             self._emit("status")
+            # 运行中发现 Google 明确不可达 → 自动换一条能出网的线 (仅非手动选线)
+            if verdict == PROBE_FAIL:
+                self._maybe_auto_switch_on_bad_exit()
 
         threading.Thread(target=ping, daemon=True, name="google-probe").start()
+
+    def _maybe_auto_switch_on_bad_exit(self):
+        """运行中探测到 Google 明确不可达 → 后台自动换线。
+
+        只在**非用户手动选线**时动作 (手动选的那条不该被夺权); 60 秒冷却防抖,
+        避免线路抖动时在线路间来回切。复用 proxy_test 的出网复核与换线逻辑。
+        """
+        now = time.time()
+        if self.test_running or self._auto_switching:
+            return
+        if now - self._last_auto_switch < 60.0:
+            return
+        try:
+            if load_state().get("manual"):
+                return
+        except Exception:
+            pass
+        self._auto_switching = True
+        self._last_auto_switch = now
+        self._log("!! Google 明确不可达 —— 尝试自动换到能出网的线路…")
+
+        def work():
+            try:
+                names = [p["name"] for p in load_proxies()]
+                ok, route = pt.failover_unreachable(names=names, log_fn=self._log)
+                if ok and route:
+                    self.live_route = str(route)
+                    self._log(f"✓ 已自动换到可出网线路: {str(route)[:44]}")
+                else:
+                    self._log("!! 没有确认可出网的候选线路, 保持现状")
+            except Exception as e:
+                self._log(f"!! 自动换线失败: {type(e).__name__}: {e}")
+            finally:
+                self._auto_switching = False
+                self.refresh_google()
+
+        threading.Thread(target=work, daemon=True,
+                         name="backend-exit-failover").start()
 
     # ------------------------------------------------------------ 自动回归
     #: 回归报告落盘位置 (动态引用 pc.RUNTIME, 测试重定向后跟着走)
