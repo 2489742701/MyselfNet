@@ -104,3 +104,82 @@ jobs:
           body_path: RELEASE_NOTES.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Nuitka 编译式打包 (用户说的"可裁剪打包方式"): 与主流程并行, 互不阻塞。
+  # 首轮只产出 artifact + 冒烟, 不急着发 Release; 体积/稳定性验证通过再转正。
+  nuitka:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies (Nuitka + runtime deps)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install nuitka ordered-set zstandard
+
+      - name: Download mihomo core
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path core | Out-Null
+          $url = "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-v1.19.35.zip"
+          Invoke-WebRequest -Uri $url -OutFile mihomo.zip
+          Expand-Archive -Path mihomo.zip -DestinationPath core -Force
+          $exe = Get-ChildItem core -Filter "mihomo*.exe" | Select-Object -First 1
+          if ($exe.Name -ne "mihomo.exe") { Move-Item $exe.FullName core\mihomo.exe -Force }
+
+      - name: Build with Nuitka (裁剪模式: 只要 essential Qt 插件; 无 QML/Quick/PDF)
+        shell: pwsh
+        run: |
+          python -m nuitka --standalone --assume-yes-for-downloads `
+            --enable-plugin=pyside6 `
+            --include-qt-plugins=essential `
+            --noinclude-pyi-files=unittest `
+            --windows-console-mode=disable `
+            --windows-icon-from-ico=assets/windoworld.ico `
+            --output-dir=dist_nuitka `
+            windoworld_gui.py
+
+      - name: Assemble package (exe + core + assets) and slim Qt
+        shell: pwsh
+        run: |
+          $out = "pkg_nuitka"
+          New-Item -ItemType Directory -Force -Path "$out\core", "$out\assets" | Out-Null
+          $dist = Get-ChildItem dist_nuitka -Directory | Where-Object { $_.Name -like "*.dist" } | Select-Object -First 1
+          if (-not $dist) { $dist = Get-Item dist_nuitka }
+          Copy-Item "$($dist.FullName)\*" $out -Recurse -Force -ErrorAction Continue
+          Copy-Item "core\mihomo.exe" "$out\core\mihomo.exe" -Force
+          Copy-Item "assets\*" "$out\assets\" -Recurse -Force -ErrorAction Continue
+          if (Test-Path "$out\windoworld_gui.exe") { Rename-Item "$out\windoworld_gui.exe" "windoworld.exe" -Force }
+          # 裁掉界面用不到的 Qt 组件 (QML/Quick/PDF), 与 PyInstaller 侧同款
+          Get-ChildItem $out -Recurse -File -Include "Qt6Quick*.dll","Qt6Qml*.dll","Qt6Pdf*.dll" -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "slim: remove $($_.FullName)"; Remove-Item $_.FullName -Force }
+          Write-Host "nuitka payload MB: $([math]::Round(((Get-ChildItem $out -Recurse -File | Measure-Object -Property Length -Sum).Sum)/1MB,1))"
+
+      - name: Smoke test (nuitka build)
+        shell: pwsh
+        run: |
+          pkg_nuitka\windoworld.exe --selfcheck
+          echo "nuitka selfcheck rc=$LASTEXITCODE"
+
+      - name: Package zip (nuitka, artifact only)
+        shell: pwsh
+        run: |
+          $ver = (Get-Content version.txt -ErrorAction SilentlyContinue); if (-not $ver) { $ver = "dev" }
+          $zip = "windoworld-v$ver-nuitka-windows-x64.zip"
+          Compress-Archive -Path pkg_nuitka\* -DestinationPath $zip
+          echo "nuitka zip MB: $([math]::Round((Get-Item $zip).Length/1MB,1))"
+
+      - name: Upload nuitka artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windoworld-nuitka-windows-x64
+          path: windoworld-*-nuitka-windows-x64.zip
+          retention-days: 14
