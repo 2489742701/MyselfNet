@@ -488,3 +488,16 @@ def test_coffee_launch_browser_guarded_and_single(win, qapp, monkeypatch, tmp_pa
         qapp.processEvents()
         time.sleep(0.02)
     assert len(launched) == 1 and launched[0][0] == "Edge"
+
+
+def test_titlebar_has_settings_minimize_close(win, qapp):
+    """顶栏三键齐全: 设置 / 最小化 / 关闭。最小化按钮曾随一次工作区回退丢失,
+    这里锁住它存在并走 showMinimized (用户报障: 云端包里没有最小化按钮)。"""
+    assert win.btn_settings is not None and win.btn_close is not None
+    assert win.btn_min.text() in ("—", "-"), f"最小化按钮不见了: {win.btn_min.text()!r}"
+    assert "任务栏" in win.btn_min.toolTip()
+    # 连接在构造时就绑定了 showMinimized, 测试里再 patch 实例属性拦不到已连的槽,
+    # 所以这里验证"按钮在、可点、点击不抛异常" (frameless 下由平台完成最小化)
+    win.btn_min.click()
+    for _ in range(5):
+        qapp.processEvents()
