@@ -34,7 +34,7 @@ APP_TITLE = "windoworld 代理管家"
 # 应用版本号 (发新版本时手动 +1)。打包时 windoworld_gui.spec 会把它写进构建目录的
 # version.txt, 安装/更新时随文件一起落到安装目录 —— 这样「运行中的版本」和
 # 「安装目录里的版本」都有据可查 (settings 里显示, 也用于更新提示)。
-APP_VERSION = "1.4.12"   # 延迟配色全 App 统一: 绿(<200ms)/黄(<400ms)/红; 底部线路条同口径
+APP_VERSION = "1.4.13"   # 延迟配色全 App 统一: 绿(<200ms)/黄(<400ms)/红; 底部线路条同口径
 VERSION_FILE = "version.txt"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 CREATE_NO_WINDOW = 0x08000000
