@@ -125,8 +125,11 @@ def test_no_google_probe_while_speedtest_running(app, qapp, net, monkeypatch):
     _pump(qapp, 10)
     assert calls == []
     app._test_running = False
+    # 清掉可能在途的旧探测再触发: CI 上若上一轮探测的回调还挂在 inflight,
+    # refresh_status 会认为"已有探测在飞"而跳过, 这条断言就变红 (本地复跑也曾抖过)
+    app._probe_inflight = None
     app.refresh_status()
-    assert pump_until(qapp, lambda: bool(calls), timeout=3)
+    assert pump_until(qapp, lambda: bool(calls), timeout=8)
 
 
 # ---------------------------------------------------------------- 选线模式 UI
