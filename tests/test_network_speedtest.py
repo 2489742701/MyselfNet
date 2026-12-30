@@ -710,3 +710,21 @@ def test_boundary_node_is_retested_once_for_jitter(net, monkeypatch):
     assert sum(1 for n, t in calls if n == "节点1" and t == "H") == 2
     assert sum(1 for n, _ in calls if n == "节点2") == 2, "双通节点不得多余补测"
     assert sum(1 for n, _ in calls if n == "节点3") == 2, "双败节点不得补测 (零额外请求)"
+
+
+# ---------------------------------------------------------------- 失效表节点透出
+def test_route_rows_marks_dead_nodes():
+    """失效表节点 (连续失败达阈值) 在列表行里带 dead=True, 供前端标注「停」。"""
+    import gui_presenter as gp
+    proxies = [
+        {"name": "正常", "type": "vless", "server": "a.com", "port": 443},
+        {"name": "停用", "type": "vless", "server": "b.com", "port": 443, "_dead": True},
+    ]
+    results = [
+        {"name": "正常", "id": "id-a", "ok": True, "tags": ["G"], "delay_G": 100, "mbps": 0},
+        {"name": "停用", "id": "id-b", "ok": True, "tags": ["G"], "delay_G": 120, "mbps": 0},
+    ]
+    rows = gp.route_rows(results, proxies, "", "", "latency")
+    by = {r["name"]: r for r in rows}
+    assert by["正常"]["dead"] is False
+    assert by["停用"]["dead"] is True, "失效标记必须透到列表行"
