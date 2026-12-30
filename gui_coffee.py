@@ -466,10 +466,14 @@ class NodesDialog(BasePopupDialog):
         self.row_labels: dict[str, tuple] = {}            # 节点名 → (名称/速度/延迟/G标) 子标签
         self._row_qss_ready = False                       # 行样式只挂一次, 不逐行编译
         self._placeholder: QLabel | None = None           # 空态占位行 (复用)
+        self._row_sig: dict[str, tuple] = {}              # 行显示签名: 内容没变就跳过刷新
+        self._search_timer = QTimer(self)                 # 搜索防抖: 连击只刷最后一次
+        self._search_timer.setSingleShot(True)
+        self._search_timer.timeout.connect(self.reload_rows)
         _t0 = self.theme                                 # G 标两种配色各备一份, 避免逐行格式化
         self._gmark_qss_on = (f"color:#fff; background:{_t0['accent_on']}; border-radius:8px;"
                               f" font-size:10px; font-weight:700;")
-        self._gmark_qss_off = (f"color:#fff; background:{_t0['bg_soft']}; border-radius:8px;"
+        self._gmark_qss_off = (f"color:#fff; background:{_t0['accent_err']}; border-radius:8px;"
                                f" font-size:10px; font-weight:700;")
         self.mode_buttons: dict[str, QPushButton] = {}
         t = self.theme
@@ -542,8 +546,12 @@ class NodesDialog(BasePopupDialog):
                 f"QPushButton:checked {{ background: {t['primary']}; color: #FFFBF7; }}")
 
     def _on_search(self, _text: str):
-        """搜索框变化 → 重读后端线路列表 (后端做子串过滤, 不是前端自己筛假数据)。"""
-        self.reload_rows()
+        """搜索框变化 → 延迟一小会儿再刷新 (防抖)。
+
+        逐字输入时每敲一键就全量刷 200 行会连续卡顿; 停手 120ms 后只刷一次,
+        配合行内容差量更新 (见 _update_row), 单次刷新只剩布局成本。
+        """
+        self._search_timer.start(120)
 
     def _on_custom(self):
         """「＋ 自定义线路」: 粘贴 URI/订阅 → 交给后端 add_custom_routes (成功后 nodes 事件会刷新列表)。"""
@@ -601,10 +609,21 @@ class NodesDialog(BasePopupDialog):
         if not parts:
             return
         nm, sl, pl, gm = parts
-        t = self.theme
         cur = bool(r.get("current"))
         ping = r.get("delay_ms")
-        nm.setText(("★ " if cur else "") + (name if len(name) <= 22 else name[:21] + "…"))
+        dead = bool(r.get("_dead"))
+        disp = ("★ " if cur else "") + (name if len(name) <= 22 else name[:21] + "…")
+        if dead:
+            disp += " [停]"
+        sig = (disp, str(r.get("speed") or "—"),
+               f"{ping}ms" if ping is not None else "—", bool(r.get("g_ok")))
+        if self._row_sig.get(name) == sig:
+            return                      # 内容与上轮一致: 跳过整行刷新 (搜索场景大头)
+        self._row_sig[name] = sig
+        t = self.theme
+        nm.setText(disp)
+        nm.setStyleSheet(f"color: {t['text_sub'] if dead else t['text_main']};")
+        nm.setToolTip("连续失败达到阈值, 已从自动选线中停用 (测通会自动恢复)" if dead else "")
         sl.setText(str(r.get("speed") or "—"))
         pl.setText(f"{ping}ms" if ping is not None else "—")
         pl.setStyleSheet(f"color: {_ping_color(t, ping)}; font-size: 11.5px; font-weight: 700;")
@@ -641,6 +660,7 @@ class NodesDialog(BasePopupDialog):
                 btn.deleteLater()
                 del self.row_buttons[name]
                 self.row_labels.pop(name, None)
+                self._row_sig.pop(name, None)
 
         # 2) 新增缺失行 + 更新全部行内容; 顺序不符才挪位置
         for idx, r in enumerate(rows):
