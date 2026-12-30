@@ -65,9 +65,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           pip install pytest pytest-timeout
-          # --timeout: runner 上若有用例挂住, 会打印是哪个用例并继续往下跑;
-          # 本机全套离屏约 40s, 单条超过 90s 一定有问题
-          python -m pytest -q -p no:cacheprovider --timeout=90 --timeout-method=thread --durations=8
+          # CI 只跑"关键回归集" (测速/后端状态机/计算层/打包自检/咖啡豆主界面):
+          # runner 跑全套偶发被环境与线程时序拖慢 (本机全套 ~40s, runner 可能数十分钟),
+          # 而经典多标签界面的重型 UI 套件在本地一键回归里跑 (run_regression.ps1)。
+          # --timeout: 单条超过 90s 判定异常, 打印并继续, 不让个别用例拖死整轮构建。
+          python -m pytest -q -p no:cacheprovider --timeout=90 --timeout-method=thread --durations=8 `
+            tests/test_network_speedtest.py tests/test_backend_state_bugs.py `
+            tests/test_gui_presenter.py tests/test_packaging_ssl.py tests/test_gui_coffee.py
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package zip
