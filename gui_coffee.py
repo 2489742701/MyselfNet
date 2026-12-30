@@ -337,6 +337,17 @@ class BasePopupDialog(QDialog):
         h_layout.addSpacing(6)
         h_layout.addWidget(title_lbl)
         h_layout.addStretch()
+        # 顶栏右侧自带一份状态区 (G 三态 + 运行/忙碌胶囊): 主窗被弹窗挡住时,
+        # 「现在在做什么」仍然可见 (用户要求, 尤其线路列表).
+        self.lbl_g = QLabel("G")
+        self.lbl_g.setFixedSize(20, 20)
+        self.lbl_g.setAlignment(Qt.AlignCenter)
+        self.lbl_g.hide()          # 未检测时整枚隐藏 (不留空框)
+        self.lbl_pop_status = QLabel("")
+        self.lbl_pop_status.setObjectName("StatusPill")
+        h_layout.addWidget(self.lbl_g)
+        h_layout.addSpacing(6)
+        h_layout.addWidget(self.lbl_pop_status)
         h_layout.addWidget(self.btn_close)
         layout.addWidget(header)
 
@@ -354,6 +365,8 @@ class BasePopupDialog(QDialog):
         self._pop_group = None            # 圆滚滚弹出动画 (每次 show() 重放)
         self._back_group = None           # 返回键收起动画 (防重入)
         self._drag_pos: QPoint | None = None
+        self._window = parent             # 主窗口 (状态区数据源; 可能为 None)
+        self.theme = dict(theme)          # 状态胶囊配色直接用主题变量
 
     # ---- 无边框窗口拖动: 按住标题栏 (用户报障: "打开二级菜单之后也可以移动这个 app")
     #      限定标题栏而不是整个窗口 —— 内容区有列表/滚动条, 全屏可拖会和滚动/点击打架。
@@ -397,6 +410,12 @@ class BasePopupDialog(QDialog):
         self.setFixedSize(*self._base_size)
         if self._pop_group is not None:
             self._pop_group.stop()
+        # 打开瞬间就有状态 (不等下一个后端事件); 失败也不影响显示
+        try:
+            if self._window is not None:
+                self.refresh_status(self._window.backend.snapshot())
+        except Exception:
+            pass
         if not self.anim_enabled:
             return                      # 「界面动效」关闭: 复位后直接全尺寸显示, 无缩放
         self._pop_group = _pop_anim(self)
@@ -413,6 +432,41 @@ class BasePopupDialog(QDialog):
             self._pop_group.stop()
         self._back_group = _back_anim(self)
         self._back_group.start()
+
+    def refresh_status(self, snap: dict) -> None:
+        """顶栏自带的状态区 (G 三态 + 运行/忙碌胶囊), 与主窗同一口径。
+
+        文案直接问主窗的 _status_text (避免两处规则漂移); 配色用主题变量。
+        """
+        t = self.theme
+        text = ""
+        win = getattr(self, "_window", None)
+        if win is not None and hasattr(win, "_status_text"):
+            try:
+                text = win._status_text(snap)
+            except Exception:
+                text = ""
+        self.lbl_pop_status.setText(text)
+        self.lbl_pop_status.setVisible(bool(text))
+        core, test = snap.get("core") or {}, snap.get("test") or {}
+        if test.get("running") or (snap.get("speed") or {}).get("pending"):
+            bg, fg = "rgba(139,94,60,0.14)", t["primary"]
+        elif core.get("running"):
+            bg, fg = "rgba(91,140,90,0.16)", t["accent_on"]
+        else:
+            bg, fg = t["bg_soft"], t["text_sub"]
+        self.lbl_pop_status.setStyleSheet(_status_pill_qss(t, bg, fg))
+        g = snap.get("google") or {}
+        if not g.get("verdict"):
+            self.lbl_g.hide()
+            return
+        self.lbl_g.show()
+        b = {"ok": t["accent_on"], "fail": t["accent_err"],
+             "warn": t["accent_warn"]}.get(g.get("level"), t["bg_soft"])
+        self.lbl_g.setToolTip(g.get("hint") or "")
+        self.lbl_g.setStyleSheet(
+            f"color:#fff; background:{b}; border-radius:10px;"
+            f"font-size:11px; font-weight:700;")
 
     def _finish_back(self):
         """收起动画结束: 真正藏掉并复位 (尺寸/不透明度), 下次打开弹出动画从头放。"""
@@ -1535,6 +1589,13 @@ class CoffeeWindow(QWidget):
                 "✕ 取消测速" if (test["running"] and not test["auto"]) else "⟳ 重新测速")
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
             self._settings_dialog.refresh(snap, self._logs)
+        # 顶栏状态区同步: 主窗被二级菜单挡住时, 弹窗头部那份 (G + 胶囊) 跟着变
+        for dlg in (self._nodes_dialog, self._settings_dialog, self._apps_dialog):
+            if dlg is not None and dlg.isVisible():
+                try:
+                    dlg.refresh_status(snap)
+                except Exception:
+                    pass
 
     # ------------------------------------------------------------ 点击处理 (只转发给后端)
     def _on_power(self):
