@@ -388,7 +388,10 @@ def test_nodes_dialog_lists_real_backend_rows_and_switches(win, qapp, net):
     backend_rows = win.backend.nodes(limit=200)
     assert dlg.row_names == [r["name"] for r in backend_rows], "弹窗行必须就是后端真实数据"
     assert "节点1" in dlg.row_buttons and "节点2" in dlg.row_buttons
-    assert "★ 节点1" in dlg.row_buttons["节点1"].findChildren(gui_coffee.QLabel)[0].text()
+    # 行内现在还有 Google 可达小标 (G), 名称标签按文本找而不是按下标
+    labels_1 = dlg.row_buttons["节点1"].findChildren(gui_coffee.QLabel)
+    assert any("★ 节点1" in (x.text() or "") for x in labels_1), \
+        [x.text() for x in labels_1]
     # 参考稿里的假节点一个都不在
     for fake in ("HK 香港节点 01", "JP 日本东京", "US 美国节点"):
         assert fake not in dlg.row_buttons
@@ -401,6 +404,37 @@ def test_nodes_dialog_lists_real_backend_rows_and_switches(win, qapp, net):
     assert st["route"] == "节点2" and st["manual"] is True
     assert st["route_delay_G"] == 500 and st["route_delay_H"] == 600
     assert dlg.isVisible() is False, "选完关闭弹窗 (参考稿行为)"
+
+
+def test_nodes_rows_show_google_reachability(win, qapp, net):
+    """每行都带一个「G」可达小标: 本轮可通 Google = 主题绿, 没测到 = 灰底。"""
+    net.set_delays(STANDARD_DELAYS)
+    net.set_speed(STANDARD_SPEED)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    by_name = {r["name"]: r for r in win.backend.nodes(limit=200)}
+    assert dlg.row_buttons, "列表不应为空"
+    t = win.theme
+    for name, btn in dlg.row_buttons.items():
+        marks = [l for l in btn.findChildren(gui_coffee.QLabel) if l.text() == "G"]
+        assert len(marks) == 1, f"{name} 行应恰有一个 G 标记"
+        expect_green = bool(by_name.get(name, {}).get("g_ok"))
+        assert (t["accent_on"] in marks[0].styleSheet()) is expect_green, \
+            f"{name} 的 G 标颜色与其可达性不符"
+
+
+def test_nodes_dialog_opens_centered_on_main_window(win, qapp, net):
+    """二级菜单默认居中在主窗口上 (不再固定左上偏移跑到两边去)。"""
+    net.set_delays(STANDARD_DELAYS)
+    win.backend.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    assert abs((dlg.x() + dlg.width() / 2) - (win.x() + win.width() / 2)) <= 4
+    assert abs((dlg.y() + dlg.height() / 2) - (win.y() + win.height() / 2)) <= 4
 
 
 def test_nodes_dialog_mode_buttons_switch_selection_mode(win, qapp, net):
