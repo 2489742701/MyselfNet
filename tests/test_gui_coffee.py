@@ -466,12 +466,12 @@ def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
 
     win.open_nodes()
     dlg = win._nodes_dialog
+    # 等条件而不是固定 20ms (runner 上 IO/事件慢一拍就会读到空列表)
     dlg.ent_search.setText("节点2")
-    _ = pump_until(qapp, lambda: True, timeout=0.02)
-    assert dlg.row_names == ["节点2"], dlg.row_names
+    assert pump_until(qapp, lambda: dlg.row_names == ["节点2"], timeout=6), dlg.row_names
     dlg.ent_search.setText("")
-    _ = pump_until(qapp, lambda: True, timeout=0.02)
-    assert set(dlg.row_names) >= {"节点0", "节点1", "节点2"}
+    assert pump_until(qapp, lambda: set(dlg.row_names) >= {"节点0", "节点1", "节点2"},
+                      timeout=6), dlg.row_names
 
     # 弹窗里的「重新测速」: 真的再跑一轮 (延迟翻转 → 选到别的节点)
     net.set_delays({"节点0": (900, None), "节点1": (600, None), "节点2": (200, 250)})
