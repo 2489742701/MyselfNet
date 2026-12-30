@@ -996,8 +996,9 @@ class AppsDialog(BasePopupDialog):
     def _launch(self, exe: str):
         """点某行 → 后端走代理启动该软件 (防连点/前置检查都在后端)。
 
-        立刻给「正在打开…」反馈: 启动浏览器可能要先关旧实例 (最长 8s+),
-        不提示用户会以为点了没反应。真正完成的提示由后端 busy/日志驱动。
+        立刻: ①关掉软件盒回到主界面 ②在主窗口底部弹「正在打开 XX…」。
+        启动浏览器可能要先关旧实例 (最长 8s+), 不回到主界面给提示的话,
+        弹窗挡着 toast, 用户会以为点了没反应 (本次报障)。
         """
         btn = self._app_rows.get(exe)
         try:
@@ -1006,6 +1007,7 @@ class AppsDialog(BasePopupDialog):
             # exe 与行不同步 (apps.json 刚变过) 时也不能让槽函数抛异常 ——
             # 那会表现为"点了完全没反应" (异常被 Qt 吞掉, 用户看不到提示)
             name = str(exe or "软件")
+        self.hide()                        # 二级菜单收起, 提示回到一级界面上可见
         if self.window is not None and hasattr(self.window, "show_toast"):
             self.window.show_toast(f"正在打开 {name}…", 4000)
         self.backend.cmd_launch_app(exe)
