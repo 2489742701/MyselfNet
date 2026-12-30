@@ -34,7 +34,7 @@ APP_TITLE = "windoworld 代理管家"
 # 应用版本号 (发新版本时手动 +1)。打包时 windoworld_gui.spec 会把它写进构建目录的
 # version.txt, 安装/更新时随文件一起落到安装目录 —— 这样「运行中的版本」和
 # 「安装目录里的版本」都有据可查 (settings 里显示, 也用于更新提示)。
-APP_VERSION = "1.4.10"   # 抖动治理: 跨轮绿红横跳标记[抖]/选线降权/自动避开 (g_history)
+APP_VERSION = "1.4.11"   # 抖动治理: 跨轮绿红横跳标记[抖]/选线降权/自动避开 (g_history)
 VERSION_FILE = "version.txt"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 CREATE_NO_WINDOW = 0x08000000

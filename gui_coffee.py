@@ -1521,6 +1521,9 @@ class CoffeeWindow(QWidget):
         self.lbl_mode_name.setToolTip(core.get("route_text") or "")
         dl = core.get("delay_ms")
         self.lbl_mode_ping.setText((f"{dl}ms" if dl is not None else "—") + "  ›")
+        # 延迟颜色全 App 统一分档 (绿<200 / 黄<400 / 红更快), 底部线路条不再固定灰
+        self.lbl_mode_ping.setStyleSheet(
+            f"color: {_ping_color(self.theme, dl)}; font-size: 11px;")
         self.btn_mode.setEnabled(True)
 
         # ---- 弹窗同步 (只读 snapshot / 真实日志)
