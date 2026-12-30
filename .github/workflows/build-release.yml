@@ -64,8 +64,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          pip install pytest
-          python -m pytest -q -p no:cacheprovider
+          pip install pytest pytest-timeout
+          # --timeout: runner 上若有用例挂住, 会打印是哪个用例并继续往下跑;
+          # 本机全套离屏约 40s, 单条超过 90s 一定有问题
+          python -m pytest -q -p no:cacheprovider --timeout=90 --timeout-method=thread --durations=8
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package zip
