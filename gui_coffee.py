@@ -691,7 +691,8 @@ class NodesDialog(BasePopupDialog):
         elif flapping:
             disp += " [抖]"
         sig = (disp, str(r.get("speed") or "—"),
-               f"{ping}ms" if ping is not None else "—", bool(r.get("g_ok")))
+               f"{ping}ms" if ping is not None else "—", bool(r.get("g_ok")),
+               getattr(self._window, "_fastest_ms", None))   # 基准变 → 颜色要重算
         if self._row_sig.get(name) == sig:
             return                      # 内容与上轮一致: 跳过整行刷新 (搜索场景大头)
         self._row_sig[name] = sig
@@ -702,8 +703,11 @@ class NodesDialog(BasePopupDialog):
                       else ("Google 可达性反复横跳, 已降级为不主动选用" if flapping else ""))
         sl.setText(str(r.get("speed") or "—"))
         pl.setText(f"{ping}ms" if ping is not None else "—")
+        # 相对分档基准在主窗 (_render 每轮刷新); 注意基类存的是 _window,
+        # 不能用 self.window (那是 QWidget 的方法, 永远取不到基准)
+        best = getattr(self._window, "_fastest_ms", None)
         pl.setStyleSheet(
-            f"color: {_ping_color(t, ping, getattr(self.window, '_fastest_ms', None))};"
+            f"color: {_ping_color(t, ping, best)};"
             f" font-size: 11.5px; font-weight: 700;")
         gok = bool(r.get("g_ok"))
         gm.setStyleSheet(self._gmark_qss_on if gok else self._gmark_qss_off)
