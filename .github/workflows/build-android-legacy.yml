@@ -70,6 +70,14 @@ jobs:
             -o "${{ matrix.asset_name }}" ./cmd/sing-box
           file "${{ matrix.asset_name }}"
           cp "${{ matrix.asset_name }}" "$GITHUB_WORKSPACE/${{ matrix.asset_name }}"
+          ls -l "${{ matrix.asset_name }}"
+
+      - name: Upload ${{ matrix.asset_name }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-${{ matrix.asset_name }}-api16
+          path: ${{ matrix.asset_name }}
+          retention-days: 30
 
       - name: Release binary
         uses: softprops/action-gh-release@v2
