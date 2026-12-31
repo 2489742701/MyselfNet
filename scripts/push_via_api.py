@@ -18,9 +18,8 @@ FILES = sys.argv[1:] or [
     "gui_presenter.py",
     "tests/test_gui_coffee.py",
 ]
-MSG = ("feat(cli/gui): 有头模式下 CLI 经本机控制面 (ctl/inbox↔done) 驱动同一后端 "
-       "(--gui: start/stop/test/fetch/route use/app launch), 前后端同一 cmd_* 状态机; "
-       "结果文件外部变更即时感知界面; 版本对齐 v1.4.15")
+MSG = ("fix(cli): --gui 扫描全部候选 runtime —— 源码 CLI 也能驱动安装版界面 "
+       "(跨开发目录/安装目录); v1.4.16")
 
 
 def token() -> str:
