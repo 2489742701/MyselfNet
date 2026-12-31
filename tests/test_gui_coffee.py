@@ -540,6 +540,25 @@ def test_row_marks_flapping_node(win, qapp, monkeypatch):
     assert "[抖]" not in nm_ok.text(), "稳定节点不应带抖动标注"
 
 
+def test_delay_level_relative_bands():
+    """延迟配色改为相对分档: 以本批最快为基准 (全池偏慢/偏快都按比例走)。"""
+    import gui_coffee as gc
+    # 全池偏慢 (最快 ~700ms): 只有明显掉队才黄/红
+    assert gc._delay_level(700, 700) == "green"
+    assert gc._delay_level(860, 700) == "green"      # ≤ 700×1.25 = 875
+    assert gc._delay_level(1000, 700) == "yellow"    # ≤ 700×2 = 1400
+    assert gc._delay_level(1500, 700) == "red"
+    # 全池偏快 (最快 100ms): 比例同样收紧, 不拿绝对线误判
+    assert gc._delay_level(120, 100) == "green"
+    assert gc._delay_level(180, 100) == "yellow"
+    assert gc._delay_level(260, 100) == "red"
+    # 无基准: 退回原固定档兜底; 未测出延迟 = muted
+    assert gc._delay_level(150, None) == "green"
+    assert gc._delay_level(300, None) == "yellow"
+    assert gc._delay_level(500, None) == "red"
+    assert gc._delay_level(None, 500) == "muted"
+
+
 def test_apps_launch_closes_dialog_and_toasts(win, qapp, monkeypatch):
     """点软件行: 立刻收起二级菜单, 并在主界面提示「正在打开 XX…」。
 
@@ -667,8 +686,8 @@ def test_result_file_change_invalidates_nodes_cache(win, qapp, net):
         "best": None, "results": [{"name": "节点0", "id": "id-节点0", "ok": True,
                                    "tags": ["G"], "delay_G": 90, "mbps": 0}]})
     assert b._check_result_changed()
-    assert b._nodes_cache is None, "缓存必须作废"
-    r2 = b.nodes("", 200)          # 重算: 只剩新结果里的那一条
+    # 缓存已按新文件重算 (期间界面渲染可能已重新填充, 属正常) —— 内容必须只剩新结果
+    r2 = b.nodes("", 200)
     assert [x["name"] for x in r2] == ["节点0"]
 
 
