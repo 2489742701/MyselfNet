@@ -56,26 +56,25 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "隧道服务已启动", Toast.LENGTH_SHORT).show();
     }
 
-    /** 端到端自检: 不设任何代理直连 example.com —— 全局 VPN 下 App 自身流量也走
-     *  tun→tun2socks→sing-box→节点, 能拿到 200 即证明整条独立链路可用。 */
+    /** 端到端自检: 直连 example.com / google, 全局 VPN 下 App 自身流量也走
+     *  tun→tun2socks→sing-box→节点; 能拿到 200/204 即证明整条独立链路可用。
+     *  实验项: Android 4.1 默认只用 TLSv1.0, Google/Bing 等已拒收老握手 ——
+     *  这里强制 TLSv1.2 再试, 用来判定「站点被关闭」是否由客户端 TLS 版本引起。 */
     private void testViaProxy() {
         new Thread(() -> {
             String result;
             try {
-                java.net.URL url = new java.net.URL("http://example.com/");
-                // 端到端自检: 不设任何代理, 全局 VPN 下 App 自身流量走
-                // tun->tun2socks->sing-box->节点; 拿到 200 即证明整条独立链路可用。
+                java.net.URL url = new java.net.URL("https://www.google.com/generate_204");
                 java.net.HttpURLConnection conn =
                         (java.net.HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(15000);
+                if ("https".equals(url.getProtocol())) {
+                    ((javax.net.ssl.HttpsURLConnection) conn)
+                            .setSSLSocketFactory(tls12Factory());
+                }
                 int code = conn.getResponseCode();
-                java.io.InputStream in = conn.getInputStream();
-                byte[] buf = new byte[64];
-                int n = in.read(buf);
-                in.close();
-                result = "HTTP " + code + " | 首段: "
-                        + new String(buf, 0, Math.max(n, 0)).replace("\n", " ").trim();
+                result = "HTTP " + code + " (TLS1.2 强制)";
             } catch (Exception e) {
                 result = "失败: " + e.getClass().getSimpleName() + ": " + e.getMessage();
             }
@@ -86,5 +85,43 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, text, Toast.LENGTH_LONG).show();
             });
         }, "proxy-test").start();
+    }
+
+    /** 包装默认 SSLSocketFactory, 建连后强制启用 TLSv1.2 (Android 4.1 默认不开)。 */
+    private static javax.net.ssl.SSLSocketFactory tls12Factory() {
+        final javax.net.ssl.SSLSocketFactory base =
+                (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
+        return new javax.net.ssl.SSLSocketFactory() {
+            private java.net.Socket wrap(java.net.Socket s) {
+                if (s instanceof javax.net.ssl.SSLSocket) {
+                    ((javax.net.ssl.SSLSocket) s)
+                            .setEnabledProtocols(new String[]{"TLSv1.2"});
+                }
+                return s;
+            }
+
+            @Override public String[] getDefaultCipherSuites() { return base.getDefaultCipherSuites(); }
+            @Override public String[] getSupportedCipherSuites() { return base.getSupportedCipherSuites(); }
+
+            @Override public java.net.Socket createSocket(String host, int port) throws java.io.IOException {
+                return wrap(base.createSocket(host, port));
+            }
+            @Override public java.net.Socket createSocket(String host, int port,
+                    java.net.InetAddress localHost, int localPort) throws java.io.IOException {
+                return wrap(base.createSocket(host, port, localHost, localPort));
+            }
+            @Override public java.net.Socket createSocket(java.net.InetAddress host, int port)
+                    throws java.io.IOException {
+                return wrap(base.createSocket(host, port));
+            }
+            @Override public java.net.Socket createSocket(java.net.InetAddress address, int port,
+                    java.net.InetAddress localAddress, int localPort) throws java.io.IOException {
+                return wrap(base.createSocket(address, port, localAddress, localPort));
+            }
+            @Override public java.net.Socket createSocket(java.net.Socket s, String host, int port,
+                    boolean autoClose) throws java.io.IOException {
+                return wrap(base.createSocket(s, host, port, autoClose));
+            }
+        };
     }
 }

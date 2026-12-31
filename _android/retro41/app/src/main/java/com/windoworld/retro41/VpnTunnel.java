@@ -343,12 +343,18 @@ public class VpnTunnel extends VpnService {
         String type = node.optString("type", "anytls");
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
-        sb.append("  \"log\": {\"level\": \"info\"},\n");
-        sb.append("  \"inbounds\": [{\"type\":\"socks\",\"listen\":\"127.0.0.1\",\"listen_port\":10808}],\n");
+        sb.append("  \"log\": {\"level\": \"debug\", \"timestamp\": true},\n");
+        // DNS 污染对策(全局根因): 系统解析被投毒 → SOCKS 请求携带假 IP;
+        // sniff 从 TLS ClientHello/HTTP Host 里嗅出真实域名并覆盖目标地址,
+        // 再由 domain_resolver(DoH) 经隧道内可信上游解析真 IP。
+        sb.append("  \"inbounds\": [{\"type\":\"socks\",\"listen\":\"127.0.0.1\",\"listen_port\":10808,")
+          .append("\"sniff\":true,\"sniff_override_destination\":true}],\n");
         sb.append("  \"outbounds\": [{\n");
         // 防自环: 出站 fd 先经 protect_path 交给 App 调 VpnService.protect()。
+        sb.append("    \"tag\": \"proxy\",\n");
         sb.append("    \"protect_path\": \"")
           .append(new File(getFilesDir(), "protect.sock").getAbsolutePath()).append("\",\n");
+        sb.append("    \"domain_resolver\": {\"server\": \"rdns\"},\n");
         sb.append("    \"type\": \"").append(type).append("\",\n");
         sb.append("    \"server\": \"").append(node.optString("server")).append("\",\n");
         sb.append("    \"server_port\": ").append(node.optInt("port")).append(",\n");
@@ -360,6 +366,13 @@ public class VpnTunnel extends VpnService {
         sb.append("    \"tls\": {\"enabled\": true, \"server_name\": \"")
           .append(node.optString("sni", node.optString("server"))).append("\", \"insecure\": true}\n");
         sb.append("  }],\n");
+        // DoH 上游: 用 IP 直指(避免二次解析), 经 proxy 出站(受 protect 保护)访问。
+        sb.append("  \"dns\": {\n");
+        sb.append("    \"servers\": [{\"type\":\"https\",\"tag\":\"rdns\",")
+          .append("\"server\":\"8.8.8.8\",\"path\":\"/dns-query\",\"detour\":\"proxy\",")
+          .append("\"tls\":{\"enabled\":true,\"server_name\":\"dns.google\"}}],\n");
+        sb.append("    \"rules\": [], \"final\": \"rdns\"\n");
+        sb.append("  },\n");
         // JB 上 ip rule 里没有 per-UID fwmark 规则, sing-tun 的 auto_detect_interface
         // 必然检测失败; 防自环完全交给上面的 protect_path。route 留空即可。
         sb.append("  \"route\": {}\n");
