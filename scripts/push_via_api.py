@@ -18,8 +18,8 @@ FILES = sys.argv[1:] or [
     "gui_presenter.py",
     "tests/test_gui_coffee.py",
 ]
-MSG = ("fix(ui): 列表行延迟相对配色取不到基准 (误用 QWidget.window() 方法) 已修; "
-       "基准纳入行差量签名防颜色陈旧; v1.4.19")
+MSG = ("feat(apps): 软件盒程序运行中, 行尾出现「✕ 退出」按钮 (tasklist 探活 2s 轮询, "
+       "taskkill 先正常关闭/超时强杀) + CLI app close + --gui app close 信箱驱动; v1.4.20")
 
 
 def token() -> str:
