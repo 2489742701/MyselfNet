@@ -46,23 +46,41 @@ DEFAULT_THEME = {
     "log_fg": "#F3E9DE",
 }
 
-FAST_MS = 200      # 延迟配色 (与参考稿节点弹窗一致)
+FAST_MS = 200      # 固定档兜底 (没有相对基准时; 与参考稿一致)
 OK_MS = 400
+REL_PARITY = 1.25  # 相对分档: ≤ 本批最快 × 1.25 → 绿 (与最快基本持平)
+REL_MID = 2.0      # ≤ 本批最快 × 2 → 黄; 更高 → 红
 MAX_NODE_ROWS = 200
 
 
-def _ping_color(theme: dict, delay_ms) -> str:
-    """节点延迟的配色: <200ms 绿(抹茶) / <400ms 橘(肉桂) / 更慢 红(焙茶); 没测出延迟 → 灰。
+def _delay_level(delay_ms, best_ms) -> str:
+    """延迟相对分档: 以本批候选的**最快延迟**为基准 (用户拍板"用相对的方式")。
 
-    阈值与参考稿节点弹窗一致 (FAST_MS/OK_MS), 纯展示, 不影响选线。
+    全池偏慢 (最快的也 700+ ms) 时, 只有明显掉队的才标黄/红;
+    全池偏快 (100ms 级) 时比例同样收紧, 不会再拿 200/400 的绝对线误判。
+    没有基准 (还没测速) 时退回固定档, 保证不退化。纯展示, 不影响选线口径。
     """
     if delay_ms is None:
-        return theme["text_sub"]
-    if delay_ms < FAST_MS:
-        return theme["accent_on"]
-    if delay_ms < OK_MS:
-        return theme["accent_warn"]
-    return theme["accent_err"]
+        return "muted"
+    d = int(delay_ms)
+    if best_ms and best_ms > 0:
+        if d <= best_ms * REL_PARITY:
+            return "green"
+        if d <= best_ms * REL_MID:
+            return "yellow"
+        return "red"
+    if d < FAST_MS:
+        return "green"
+    if d < OK_MS:
+        return "yellow"
+    return "red"
+
+
+def _ping_color(theme: dict, delay_ms, best_ms=None) -> str:
+    """配色: green=抹茶 / yellow=肉桂 / red=焙茶; 没测出延迟 → 灰。"""
+    level = _delay_level(delay_ms, best_ms)
+    return {"green": theme["accent_on"], "yellow": theme["accent_warn"],
+            "red": theme["accent_err"]}.get(level, theme["text_sub"])
 
 
 # ---------------------------------------------------------------- 通用 QSS 模板 (消除内联 setStyleSheet 重复)
@@ -684,7 +702,9 @@ class NodesDialog(BasePopupDialog):
                       else ("Google 可达性反复横跳, 已降级为不主动选用" if flapping else ""))
         sl.setText(str(r.get("speed") or "—"))
         pl.setText(f"{ping}ms" if ping is not None else "—")
-        pl.setStyleSheet(f"color: {_ping_color(t, ping)}; font-size: 11.5px; font-weight: 700;")
+        pl.setStyleSheet(
+            f"color: {_ping_color(t, ping, getattr(self.window, '_fastest_ms', None))};"
+            f" font-size: 11.5px; font-weight: 700;")
         gok = bool(r.get("g_ok"))
         gm.setStyleSheet(self._gmark_qss_on if gok else self._gmark_qss_off)
         gm.setToolTip("本节点本轮可通 Google" if gok else "本轮未测到 Google 延迟")
@@ -1098,6 +1118,7 @@ class CoffeeWindow(QWidget):
         self._settings_dialog: SettingsDialog | None = None
         self._apps_dialog: AppsDialog | None = None
         self._snap: dict = self.backend.snapshot()
+        self._fastest_ms = None         # 延迟配色基准 (相对分档; _render 每轮刷新)
         self._drag_pos: QPoint | None = None
 
         self.setWindowFlags(Qt.FramelessWindowHint)
@@ -1483,6 +1504,14 @@ class CoffeeWindow(QWidget):
         core, test, busy = snap["core"], snap["test"], snap["busy"]
         running = bool(core["running"])
 
+        # 延迟配色基准 = 当前候选里的最快延迟 (相对分档; 无数据则 None → 固定档兜底)
+        try:
+            pings = [r.get("delay_ms") for r in self.backend.nodes("", 200)
+                     if r.get("delay_ms")]
+            self._fastest_ms = min(pings) if pings else None
+        except Exception:
+            self._fastest_ms = None
+
         # ---- 状态胶囊 (忙碌=主色淡底 / 加速中=绿 / 空闲=灰)
         self.lbl_status.setText(self._status_text(snap))
         if test["running"] or snap["speed"]["pending"]:
@@ -1583,9 +1612,10 @@ class CoffeeWindow(QWidget):
         self.lbl_mode_name.setToolTip(core.get("route_text") or "")
         dl = core.get("delay_ms")
         self.lbl_mode_ping.setText((f"{dl}ms" if dl is not None else "—") + "  ›")
-        # 延迟颜色全 App 统一分档 (绿<200 / 黄<400 / 红更快), 底部线路条不再固定灰
+        # 延迟颜色按本批最快做相对分档 (基准见 _render 顶部), 底部线路条同口径
         self.lbl_mode_ping.setStyleSheet(
-            f"color: {_ping_color(self.theme, dl)}; font-size: 11px;")
+            f"color: {_ping_color(self.theme, dl, getattr(self, '_fastest_ms', None))};"
+            f" font-size: 11px;")
         self.btn_mode.setEnabled(True)
 
         # ---- 弹窗同步 (只读 snapshot / 真实日志)
