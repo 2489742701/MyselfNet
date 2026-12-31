@@ -266,10 +266,10 @@ def _proc_running(exe: str) -> bool:
     return name in (out.stdout or "").lower()
 
 
-def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
-    """关闭该浏览器的全部进程 (含后台 startup boost), 否则新代理参数会被已有实例忽略。
+def close_running_app(exe: str, timeout: float = 8.0) -> bool:
+    """结束指定程序的全部进程 (软件盒「退出」也用它)。
 
-    先尝试正常关闭 (保留会话), 超时才强制结束。标签页可通过 Edge/Chrome 的
+    先尝试正常关闭 (保留会话), 超时才强制结束。标签页可通过浏览器的
     "恢复" 按钮 或 Ctrl+Shift+T 找回。
     """
     name = Path(exe).name
@@ -292,6 +292,11 @@ def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
     except Exception:
         pass
     return not _proc_running(exe)
+
+
+def close_running_browser(exe: str, timeout: float = 8.0) -> bool:
+    """浏览器关闭 (旧名, 语义并入 close_running_app; 保留以免破坏既有调用)。"""
+    return close_running_app(exe, timeout)
 
 
 def launch_app(app: dict, port: int = MIXED_PORT, url: str | None = None) -> subprocess.Popen:
