@@ -15,6 +15,10 @@ on:
         description: "是否标记为 prerelease (测试版)"
         required: false
         default: "true"
+  # 备用触发: 推 tag (v*) 即构建 (fine-grained token 无 workflow 权限时走这条)
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: write         # 创建 Release / 上传资产需要
