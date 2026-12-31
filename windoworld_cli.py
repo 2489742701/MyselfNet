@@ -6,6 +6,9 @@ windoworld 命令行版 (CLI)
 
 常用:
   windoworld-cli status                  查看状态
+  windoworld-cli --gui start|stop|test|fetch|route use|app launch
+                                         —— 驱动正在运行的桌面版 (前后端同一套状态机);
+                                         桌面版没在跑则报错, 需本地执行时去掉 --gui
   windoworld-cli start [--system]        启动代理 (最优线路, 默认只开本机端口)
   windoworld-cli stop [--keep-core]      关闭代理
   windoworld-cli test [--limit N]        测速并保留最优线路
@@ -306,35 +309,47 @@ def cmd_route_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_route_use(args: argparse.Namespace) -> int:
-    target = args.target
+def _resolve_target(target: str) -> tuple[str | None, dict | None]:
+    """把 route use 的目标 (序号/名称片段) 解析成 (最终名称, 该行数据)。
+
+    序号按当前选线模式排序 (与 route list 同序); 名称支持唯一片段匹配。
+    解析不了时打印原因并返回 (None, None)。本地执行与 --gui 驱动共用。
+    """
     proxies = load_proxies()
     names = [p["name"] for p in proxies]
     if not names:
         print("没有可用节点, 先运行 windoworld-cli fetch")
-        return 1
-    name = target
-    row = None
+        return None, None
     if target.isdigit():
         rows = _route_rows()
         idx = int(target) - 1
         if idx < 0 or idx >= len(rows):
             print(f"序号超出范围 (1~{len(rows)})")
-            return 1
-        name = rows[idx]["name"]
-        row = rows[idx]          # 序号路径里 rows 已在手上, 后面不必再查一遍
-    elif name not in names:
-        hits = [n for n in names if name.lower() in n.lower()]
+            return None, None
+        return rows[idx]["name"], rows[idx]
+    name = target
+    if target not in names:
+        hits = [n for n in names if target.lower() in n.lower()]
         if len(hits) == 1:
             name = hits[0]
         elif not hits:
             print(f"未找到节点: {target}")
-            return 1
+            return None, None
         else:
             print(f"匹配到多个节点 ({len(hits)} 个), 请输入更完整的名称:")
             for h in hits[:15]:
                 print("  " + h)
-            return 1
+            return None, None
+    row = next((r for r in _route_rows() if r["name"] == name), None)
+    return name, row
+
+
+def cmd_route_use(args: argparse.Namespace) -> int:
+    name, row = _resolve_target(args.target)
+    if name is None:
+        return 1
+    proxies = load_proxies()
+    names = [p["name"] for p in proxies]
     running = core_running()
     switched = True
     if running:
@@ -422,6 +437,13 @@ def cmd_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def _find_app(key: str) -> dict | None:
+    """按名字/路径片段找应用 (唯一匹配); 本地执行与 --gui 驱动共用。"""
+    apps = smart_tools.load_apps()
+    k = key.lower()
+    return next((a for a in apps if k in a["name"].lower() or k in a["exe"].lower()), None)
+
+
 def cmd_app(args: argparse.Namespace) -> int:
     import smart_tools
     if args.app_cmd == "list":
@@ -443,9 +465,7 @@ def cmd_app(args: argparse.Namespace) -> int:
         print(f"✓ 已添加应用: {name}")
         return 0
     if args.app_cmd == "launch":
-        apps = smart_tools.load_apps()
-        key = args.name.lower()
-        app = next((a for a in apps if key in a["name"].lower() or key in a["exe"].lower()), None)
+        app = _find_app(args.name)
         if not app:
             print(f"未找到应用: {args.name} (用 app list 查看)")
             return 1
@@ -459,6 +479,87 @@ def cmd_app(args: argparse.Namespace) -> int:
         print(f"✓ 已启动: {app['name']} (走代理 127.0.0.1:{MIXED_PORT})")
         return 0
     return 0
+
+
+# ---------------------------------------------------------------- GUI 控制面 (--gui)
+def _gui_ctl_path() -> Path:
+    return RUNTIME / "gui_ctl.json"
+
+
+def gui_alive(max_age: float = 10.0) -> bool:
+    """桌面版是否在跑 (runtime/gui_ctl.json 的 enabled + 新鲜心跳)。"""
+    try:
+        info = json.loads(_gui_ctl_path().read_text(encoding="utf-8"))
+        fresh = (time.time() - _gui_ctl_path().stat().st_mtime) < max_age
+        return bool(info.get("enabled")) and fresh
+    except Exception:
+        return False
+
+
+def post_to_gui(cmd: str, args: dict | None = None, wait_s: float = 10.0):
+    """把命令投进运行中桌面版的 ctl/inbox, 等 ctl/done 同名回执。返回 (ok, msg)。
+
+    超时不视为失败: 后端 cmd_* 都是"受理即返回", 长任务进度在界面里看。
+    """
+    import uuid
+    inbox = RUNTIME / "ctl" / "inbox"
+    done_dir = RUNTIME / "ctl" / "done"
+    try:
+        inbox.mkdir(parents=True, exist_ok=True)
+        done_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        return False, f"控制面不可写: {e}"
+    rid = f"cli-{int(time.time())}-{uuid.uuid4().hex[:6]}.json"
+    req = {"cmd": cmd, "args": args or {}, "from": APP_NAME}
+    try:
+        # 原子投递: 避免处理方读到写了一半的请求
+        tmp = inbox / (rid + ".tmp")
+        tmp.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(inbox / rid)
+    except Exception as e:
+        return False, f"投递失败: {e}"
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        f = done_dir / rid
+        if f.exists():
+            try:
+                res = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                res = {}
+            return bool(res.get("ok")), str(res.get("msg") or "")
+        time.sleep(0.2)
+    return True, "(界面侧已受理, 长任务进度请在桌面版中查看)"
+
+
+def via_gui(args, use_gui: bool) -> int | None:
+    """--gui 模式: 能驱动的命令交给运行中的桌面版执行; 返回退出码或 None (=仍走本地)。"""
+    if not use_gui:
+        return None
+    c = getattr(args, "cmd", None)
+    rc: int | None = None
+    if c in ("start", "stop", "test", "fetch"):
+        ok, m = post_to_gui(c)
+        print(m)
+        rc = 0 if ok else 1
+    elif c == "route" and getattr(args, "route_cmd", None) == "use":
+        name, _row = _resolve_target(args.target)
+        if name is None:
+            return 1
+        ok, m = post_to_gui("route_use", {"name": name})
+        print(m)
+        rc = 0 if ok else 1
+    elif c == "app" and args.app_cmd == "launch":
+        app = _find_app(args.name)
+        if app is None:
+            print(f"未找到应用: {args.name} (用 app list 查看)")
+            return 1
+        ok, m = post_to_gui("launch_app", {"exe": app["exe"]})
+        print(m)
+        rc = 0 if ok else 1
+    if rc is not None:
+        return rc
+    print("(该命令不驱动界面, 在本地直接执行)")
+    return None
 
 
 # ---------------------------------------------------------------- 系统集成
@@ -620,6 +721,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = ap.add_subparsers(dest="cmd")
 
+    ap.add_argument("--gui", action="store_true",
+                    help="驱动正在运行的桌面版执行 (start/stop/test/fetch/route use/app launch); "
+                         "也可用环境变量 WINDOWORLD_GUI=1 代替")
+
     p = sub.add_parser("status", help="查看代理/线路/系统集成状态")
     p.set_defaults(func=cmd_status)
 
@@ -709,6 +814,19 @@ def main(argv: list[str] | None = None) -> int:
         pass
     ap = build_parser()
     args = ap.parse_args(argv)
+    use_gui = bool(getattr(args, "gui", False)) or os.environ.get("WINDOWORLD_GUI") == "1"
+    if use_gui and getattr(args, "func", None) is not None:
+        c = getattr(args, "cmd", None)
+        driven = (c in ("start", "stop", "test", "fetch")
+                  or (c == "route" and getattr(args, "route_cmd", None) == "use")
+                  or (c == "app" and getattr(args, "app_cmd", None) == "launch"))
+        if driven and not gui_alive():
+            print("!! 桌面版没在运行 (控制面心跳缺失): 无法 --gui 驱动。")
+            print("   先启动 windoworld, 或去掉 --gui 走本地模式。")
+            return 2
+        routed = via_gui(args, True)
+        if routed is not None:
+            return routed
     if not getattr(args, "func", None):
         ap.print_help()
         return 0

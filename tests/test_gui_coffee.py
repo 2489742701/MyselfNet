@@ -623,6 +623,55 @@ def test_fetch_completes_and_relays_to_test(win, qapp, monkeypatch):
     assert relayed and relayed[0].get("force") is True, "抓取完成应接力测速"
 
 
+# ---------------------------------------------------------------- CLI↔界面 控制面 (--gui)
+def test_cli_mailbox_drives_backend(win, qapp, monkeypatch):
+    """--gui 控制面: 命令行投递的命令经 ctl/inbox 分派到既有 cmd_* (前后端同一入口)。"""
+    import json as _json
+    b = win.backend
+    called = {}
+    monkeypatch.setattr(b, "cmd_select_node", lambda n: called.setdefault("name", n))
+    rid = "cli-test-mailbox.json"
+    inbox = pc.RUNTIME / "ctl" / "inbox"
+    done = pc.RUNTIME / "ctl" / "done" / rid
+    (inbox / rid).write_text(
+        _json.dumps({"cmd": "route_use", "args": {"name": "节点0"}}), encoding="utf-8")
+    assert pump_until(qapp, lambda: done.exists(), timeout=5), "回执未落盘"
+    assert called.get("name") == "节点0"
+    res = _json.loads(done.read_text(encoding="utf-8"))
+    assert res["ok"] and "受理" in res["msg"]
+
+
+def test_control_heartbeat_and_stop(win, qapp):
+    import json as _json
+    info = _json.loads((pc.RUNTIME / "gui_ctl.json").read_text(encoding="utf-8"))
+    assert info["enabled"] is True, "运行中的桌面版应开启控制面"
+    win.backend.stop_control()
+    info = _json.loads((pc.RUNTIME / "gui_ctl.json").read_text(encoding="utf-8"))
+    assert info["enabled"] is False, "关窗必须关闭控制面 (否则 CLI 对着死界面空等)"
+
+
+def test_result_file_change_invalidates_nodes_cache(win, qapp, net):
+    """外部 (命令行) 改写结果文件后, 界面节点缓存必须立即失效并重算。"""
+    b = win.backend
+    net.set_delays(STANDARD_DELAYS)
+    b.cmd_test(remount=True)
+    assert _wait_idle(win, qapp)
+    r1 = b.nodes("", 200)
+    assert len(r1) >= 3 and b._result_key is not None
+
+    # 模拟命令行测速后重写结果文件 (mtime/内容都变) → 缓存作废
+    time.sleep(0.02)
+    pt._atomic_write_json(pt.RESULT_FILE, {
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"), "result_id": "rid-external-1",
+        "total": 1, "google_ok": 1, "github_ok": 0, "both_ok": 0,
+        "best": None, "results": [{"name": "节点0", "id": "id-节点0", "ok": True,
+                                   "tags": ["G"], "delay_G": 90, "mbps": 0}]})
+    assert b._check_result_changed()
+    assert b._nodes_cache is None, "缓存必须作废"
+    r2 = b.nodes("", 200)          # 重算: 只剩新结果里的那一条
+    assert [x["name"] for x in r2] == ["节点0"]
+
+
 def test_nodes_dialog_search_retest_and_custom(win, qapp, net, monkeypatch):
     net.set_delays(STANDARD_DELAYS)
     win.backend.cmd_test(remount=True)
