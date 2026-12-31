@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -69,6 +70,18 @@ DEFAULT_MODE = pt.DEFAULT_SELECT_MODE
 # v2: snapshot 新增 "traffic" (实时网速采样) 与 "speed.progress" (下载测速实时进度)
 CONTRACT_VERSION = 2
 FETCH_MAX_SEC = 480        # 抓取看门狗: 连续「抓取」文案超过此时长即接管复位 (正常实测 ~3 分钟)
+
+
+def _ctl_touch(backend) -> None:
+    """控制面心跳: 刷新 runtime/gui_ctl.json (CLI 据此判断桌面版是否在跑)。
+
+    原子写 (临时文件+replace): 读方不会撞上"截断后未写完"的空窗。
+    """
+    try:
+        pc._write_json(pc.RUNTIME / "gui_ctl.json",
+                       {"enabled": True, "pid": os.getpid(), "heartbeat": time.time()})
+    except Exception:
+        pass
 
 #: 启动软件/浏览器的看门狗时长。正常最坏 (关浏览器 ≤9s + 拉起) 远小于它;
 #: 一旦 launch_app 卡死, 用它复位 launching/busy, 避免界面永久停在「正在打开…」。
@@ -127,6 +140,9 @@ class Backend:
         self._nodes_cache = None              # (查询,模式,结果指纹) → 线路行缓存 (见 nodes())
         self._fetch_gen = 0                   # 抓取代次: 超时接管后让旧线程收尾失效 (防重复接力)
         self._grab_since = 0.0                # 连续处于「抓取」文案的起点 (看门狗计时锚点)
+        self._ctl_thread = None               # CLI 控制面轮询线程 (start_control 起, daemon)
+        self._ctl_enabled = False             # 控制面开关 (False 时循环退出并写 enabled=false)
+        self._result_key = None               # 上次见到的结果文件指纹 (外部改动→清节点缓存)
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -447,17 +463,127 @@ class Backend:
                 self._watch_fetch_timeout()
             except Exception:
                 pass
+            # 结果文件被外部改动 (如命令行 windoworld-cli test) → 缓存作废并刷新
+            try:
+                self._check_result_changed()
+            except Exception:
+                pass
             self._poll_tick.wait(3)
             self._poll_tick.clear()
+
+    def _check_result_changed(self) -> bool:
+        """测速结果文件变了 (本进程测速或外部命令行测速都会写它) → 节点缓存作废。
+
+        前后端共用同一份 RESULT_FILE: 命令行测完速, 界面列表要立刻能反映,
+        而不是继续吃自己缓存里的旧排序。
+        """
+        try:
+            fst = pc.RESULT_FILE.stat()
+            rk = (fst.st_mtime_ns, fst.st_size)
+        except Exception:
+            rk = None
+        if rk == self._result_key:
+            return False
+        self._result_key = rk
+        self._nodes_cache = None
+        self._emit("status")
+        return True
 
     def kick_poll(self) -> None:
         """让轮询线程立刻再查一次 (刚启动/停止/切线路后来一发)。"""
         self._poll_tick.set()
 
     def close(self) -> None:
-        """关窗前叫停后台 (取消测速/后台下载测速, 轮询线程退出)。"""
+        """关窗前叫停后台 (取消测速/后台下载测速, 轮询线程退出, 关闭 CLI 控制面)。"""
         self._closing.set()
         self._poll_tick.set()
+        self.stop_control()
+
+    # ------------------------------------------------------------ CLI 控制面 (本机信箱)
+    def start_control(self) -> None:
+        """开启命令行→界面的本机控制通道 (runtime/ctl/inbox ↔ runtime/ctl/done)。
+
+        有头模式运行时, `windoworld-cli --gui ...` 把命令投进 inbox, 由这里的
+        轮询线程分派到既有的 cmd_* —— 前后端操作同一套后端状态机 (用户要求
+        "同时接受前端和后端的控制"), 不再两边各写各的盘、各起各的核心。
+        """
+        self._ctl_enabled = True
+        try:
+            ctl_dir = pc.RUNTIME / "ctl"
+            (ctl_dir / "inbox").mkdir(parents=True, exist_ok=True)
+            (ctl_dir / "done").mkdir(parents=True, exist_ok=True)
+            _ctl_touch(self)
+        except Exception as e:
+            log(f"控制面初始化失败: {e}")
+            return
+        if getattr(self, "_ctl_thread", None) is not None:
+            return
+        t = threading.Thread(target=self._ctl_loop, name="backend-ctl", daemon=True)
+        self._ctl_thread = t
+        t.start()
+        log("✓ 命令行控制面已开启 (windoworld-cli --gui 可指挥本界面)")
+
+    def stop_control(self) -> None:
+        """关闭控制面: 标记 enabled=false, 轮询线程下一轮自行退出。"""
+        if not self._ctl_enabled and getattr(self, "_ctl_thread", None) is None:
+            return
+        self._ctl_enabled = False
+        try:
+            pc._write_json(pc.RUNTIME / "gui_ctl.json",
+                           {"enabled": False, "pid": os.getpid()})
+        except Exception:
+            pass
+
+    def _ctl_dispatch(self, req: dict) -> dict:
+        """执行一条控制请求; 全部走既有 cmd_* (与界面按钮同一入口)。"""
+        cmd = str(req.get("cmd") or "")
+        a = dict(req.get("args") or {})
+        try:
+            if cmd == "test":
+                self.cmd_test(remount=True, force=True)
+            elif cmd == "fetch":
+                self.cmd_fetch_and_test()
+            elif cmd == "start":
+                if not core_running():
+                    self.cmd_toggle_power()
+            elif cmd == "stop":
+                if core_running():
+                    self.cmd_toggle_power()
+            elif cmd == "route_use":
+                self.cmd_select_node(str(a.get("name") or ""))
+            elif cmd == "launch_app":
+                self.cmd_launch_app(str(a.get("exe") or ""))
+            elif cmd == "global":
+                self.cmd_global(bool(a.get("on")))
+            else:
+                return {"ok": False, "msg": f"未知命令: {cmd}"}
+            return {"ok": True, "msg": f"已在界面侧受理: {cmd}"}
+        except Exception as e:
+            return {"ok": False, "msg": f"{type(e).__name__}: {e}"}
+
+    def _ctl_loop(self) -> None:
+        """每 1s 扫 inbox: 未回执的请求执行并写 done/<同名>。顺带给心跳换 mtime。"""
+        inbox = pc.RUNTIME / "ctl" / "inbox"
+        done_dir = pc.RUNTIME / "ctl" / "done"
+        while self._ctl_enabled:
+            try:
+                for f in sorted(inbox.glob("*.json")):
+                    if (done_dir / f.name).exists():
+                        continue
+                    try:
+                        req = json.loads(f.read_text(encoding="utf-8"))
+                    except Exception:
+                        req = {}
+                    res = self._ctl_dispatch(req)
+                    res["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    try:
+                        pc._write_json(done_dir / f.name, res)   # 原子写: 避免半截回执被读
+                    except Exception:
+                        pass
+                _ctl_touch(self)
+            except Exception:
+                pass
+            time.sleep(1.0)
         if self.test_cancel is not None:
             self.test_cancel.set()
         try:
