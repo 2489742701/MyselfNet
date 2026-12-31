@@ -73,3 +73,16 @@ def test_via_gui_passes_local_commands_through(iso, capsys):
     args = argparse.Namespace(cmd="selfcheck", func=wc.cmd_selfcheck)
     assert wc.via_gui(args, True) is None
     assert "本地直接执行" in capsys.readouterr().out
+
+
+def test_node_list_and_undo(iso, capsys):
+    """node list 列出被自动删除的节点; node undo <序号> 恢复到节点池。"""
+    import windoworld_cli as wc
+    import proxy_common as pc
+    ident = "vless|bad.com|443|u7"
+    pc.ban_node(ident, reason="反复连不上")
+    assert wc.main(["node", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "bad.com" in out and "反复连不上" in out
+    assert wc.main(["node", "undo", "1"]) == 0
+    assert not pc.is_banned(ident)
