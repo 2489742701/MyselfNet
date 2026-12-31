@@ -170,6 +170,8 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | `cmd_add_app(name, exe) -> bool` | 添加程序到软件盒子（按文件名自动识别浏览器 → `smart_tools.add_app`） | exe 不存在 → `msg` + False |
 | `cmd_remove_app(exe)` | 从软件盒子移除程序（默认浏览器下次会自动回来） | |
 | `cmd_launch_app(exe)` | 从软件盒子走代理启动指定程序（与 `cmd_launch_browser` 同一套防连点/前置检查） | |
+| `cmd_app_running(exe) -> bool` | 该软件是否在运行（tasklist 按映像名探测） | 同步返回，供「退出」入口显隐 |
+| `cmd_close_app(exe)` | 结束该软件全部进程（taskkill 先正常关闭、超时强杀）= 软件盒「✕ 退出」 | 结束当前路由无关；不影响核心 |
 | `cmd_update_status() -> dict` | 版本信息：`running`（运行版本）/`installed`（安装目录版本）/`needs_install`/`update_available`/`install_dir` | 设置弹窗版本行 |
 | `cmd_install_update()` | 软件内更新：把当前运行的完整文件覆盖安装到 %LOCALAPPDATA%\Programs\windoworld（output/runtime 用户数据保留） | 源码运行 → `msg`「开发模式无需安装」 |
 | `cmd_autostart(on)` | 开机自启 | `app_launcher.apply_actions(autostart=)` |
@@ -234,6 +236,7 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 | 设置弹窗：创建桌面快捷方式 | `SettingsDialog.btn_shortcut` | `cmd_make_shortcut()` |
 | （新增）打开 Edge（走代理） | `SettingsDialog.btn_edge` | `cmd_launch_browser()` |
 | （新增）软件盒行 + 软件盒子弹窗 | `btn_apps` / `AppsDialog` | `cmd_apps` / `cmd_add_app` / `cmd_remove_app` / `cmd_launch_app` |
+| （新增）软件盒行尾「✕ 退出」 | `AppsDialog._kill_rows`（程序运行中才显示，2s 轮询探活） | `cmd_app_running` / `cmd_close_app`（CLI 对称命令 `app close`） |
 | 设置弹窗：运行日志 | `SettingsDialog.txt_log` | `log` 事件流（真实，无 mock） |
 | （新增）退出程序 | `SettingsDialog.btn_quit` | `close()` → `backend.close()` |
 | mini-toast | `lbl_toast`（`msg` 事件） | `msg` |
