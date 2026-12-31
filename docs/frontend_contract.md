@@ -143,6 +143,8 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
 ```
 - 只含 `ok` 节点、按身份去重、**按当前选线模式排序**；`query` 为名字子串过滤；`limit` 默认 200。
 - 行内 `delay_ms` = min(delay_G, delay_H)；`speed` 无数据时为 `"—"`。
+- 扩展字段（列表逐行标注用）：`g_ok`（本轮 Google 可达与否，G 标红/绿）、`dead`（连续失败达阈值 → 停用，置灰「[停]」）、`flap`（近 5 轮绿↔红翻转≥3 次 → 抖动降权，橙色「[抖]」）。
+- **封禁（删除语义）**：连续 2 次测速失败的节点自动写入 `ban_nodes.json`，所有来源统一从 `load_proxies()` / `nodes()` 中消失（不参与测速/选线/展示）；与"停用（排末尾、可复活）"分层，只有 `windoworld-cli node list|undo` 能查看和人工恢复。测通不撤销封禁；整轮全灭时不触发删除（防本机网络问题误杀）。
 
 ---
 
