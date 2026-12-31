@@ -99,7 +99,8 @@ def test_contract_snapshot_shape_and_doc(win):
     for cmd in ("cmd_start", "cmd_stop", "cmd_toggle_power", "cmd_global", "cmd_fetch_and_test",
                 "cmd_test", "cmd_cancel_test", "cmd_retest_click", "cmd_set_mode",
                 "cmd_select_node", "cmd_launch_browser", "cmd_autostart", "cmd_set_animation",
-                "cmd_make_shortcut", "cmd_add_custom_routes", "cmd_test_click"):
+                "cmd_make_shortcut", "cmd_add_custom_routes", "cmd_test_click",
+                "cmd_app_running", "cmd_close_app"):
         assert cmd in doc and hasattr(win.backend, cmd), f"契约命令 {cmd} 缺失"
 
 
@@ -601,6 +602,27 @@ def test_apps_launch_closes_dialog_and_toasts(win, qapp, monkeypatch):
     assert launched["exe"] == fake["exe"], "启动命令必须转发给后端"
     assert dlg.isHidden(), "点击后二级菜单必须收起 (回到一级界面)"
     assert "DemoApp" in win.lbl_toast.text() and not win.lbl_toast.isHidden()
+
+
+def test_apps_row_has_kill_button_when_running(win, qapp, monkeypatch):
+    """程序跑起来后, 软件盒行尾出现「✕ 退出」; 点击即让后端结束该程序。"""
+    import smart_tools
+    fake = {"name": "DemoApp", "exe": r"C:\Program Files\Demo\app.exe"}
+    monkeypatch.setattr(smart_tools, "load_apps", lambda: [fake])
+    win.open_apps()
+    dlg = win._apps_dialog
+    exe = fake["exe"]
+    kb = dlg._kill_rows[exe]
+    assert kb.isHidden(), "未运行时不应出现「退出」"
+
+    monkeypatch.setattr(win.backend, "cmd_app_running", lambda e: True)
+    dlg.refresh_running_state()
+    assert not kb.isHidden(), "运行中必须出现「退出」入口"
+
+    killed = {}
+    monkeypatch.setattr(win.backend, "cmd_close_app", lambda e: killed.setdefault("exe", e))
+    kb.click()
+    assert killed.get("exe") == exe, "点「退出」必须转发给后端结束进程"
 
 
 def test_popup_has_live_status_area(win, qapp, net):
