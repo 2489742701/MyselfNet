@@ -7,13 +7,15 @@ import threading
 import time
 
 
-def test_gui_alive_false_when_absent(iso):
+def test_gui_alive_false_when_absent(iso, monkeypatch):
     import windoworld_cli as wc
+    monkeypatch.setattr(wc, "_runtime_candidates", lambda: [wc.RUNTIME])
     assert wc.gui_alive() is False
 
 
-def test_gui_alive_true_only_with_fresh_heartbeat(iso):
+def test_gui_alive_true_only_with_fresh_heartbeat(iso, monkeypatch):
     import windoworld_cli as wc
+    monkeypatch.setattr(wc, "_runtime_candidates", lambda: [wc.RUNTIME])
     ctl = wc.RUNTIME / "gui_ctl.json"
     ctl.write_text(json.dumps({"enabled": True, "pid": 1}), encoding="utf-8")
     assert wc.gui_alive() is True
@@ -22,9 +24,12 @@ def test_gui_alive_true_only_with_fresh_heartbeat(iso):
     assert wc.gui_alive() is False
 
 
-def test_post_to_gui_roundtrip(iso):
+def test_post_to_gui_roundtrip(iso, monkeypatch):
     """投递→回执往返: 假桌面版线程消费 inbox 并写 done (与后端同语义)。"""
     import windoworld_cli as wc
+    monkeypatch.setattr(wc, "_runtime_candidates", lambda: [wc.RUNTIME])
+    # 模拟"桌面版正在跑": 新鲜的控制面心跳
+    (wc.RUNTIME / "gui_ctl.json").write_text('{"enabled": true}', encoding="utf-8")
 
     def server():
         inbox = wc.RUNTIME / "ctl" / "inbox"
@@ -44,9 +49,11 @@ def test_post_to_gui_roundtrip(iso):
     assert ok and "fetch" in msg
 
 
-def test_post_to_gui_timeout_treated_as_accepted(iso):
+def test_post_to_gui_timeout_treated_as_accepted(iso, monkeypatch):
     """没有处理方时按"已受理"返回 (cmd_* 本就受理即返回, 进度在界面看)。"""
     import windoworld_cli as wc
+    monkeypatch.setattr(wc, "_runtime_candidates", lambda: [wc.RUNTIME])
+    (wc.RUNTIME / "gui_ctl.json").write_text('{"enabled": true}', encoding="utf-8")
     ok, msg = wc.post_to_gui("test", wait_s=1.0)
     assert ok and "已受理" in msg
 
@@ -54,6 +61,7 @@ def test_post_to_gui_timeout_treated_as_accepted(iso):
 def test_main_gui_without_desktop_errors(iso, monkeypatch, capsys):
     """--gui 但桌面版不在跑: 驱动类命令必须明确报错, 而不是静默走本地。"""
     import windoworld_cli as wc
+    monkeypatch.setattr(wc, "_runtime_candidates", lambda: [wc.RUNTIME])
     monkeypatch.setenv("WINDOWORLD_GUI", "1")
     assert wc.main(["test"]) == 2
     assert "桌面版没在运行" in capsys.readouterr().out

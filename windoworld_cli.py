@@ -482,18 +482,37 @@ def cmd_app(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------- GUI 控制面 (--gui)
-def _gui_ctl_path() -> Path:
-    return RUNTIME / "gui_ctl.json"
+def _runtime_candidates() -> list[Path]:
+    """可能存放运行中桌面版状态的目录: 本进程 runtime + 标准安装位。
+
+    源码版 CLI 与安装版 GUI 是两个 runtime (开发目录 vs %LOCALAPPDATA%\\Programs),
+    双端一体要求"谁开着听谁的": 心跳最新的那个就是正在运行的桌面版。
+    """
+    out = [RUNTIME]
+    base = os.environ.get("LOCALAPPDATA")
+    if base:
+        out.append(Path(base) / "Programs" / "windoworld" / "runtime")
+    return out
 
 
-def gui_alive(max_age: float = 10.0) -> bool:
-    """桌面版是否在跑 (runtime/gui_ctl.json 的 enabled + 新鲜心跳)。"""
-    try:
-        info = json.loads(_gui_ctl_path().read_text(encoding="utf-8"))
-        fresh = (time.time() - _gui_ctl_path().stat().st_mtime) < max_age
-        return bool(info.get("enabled")) and fresh
-    except Exception:
-        return False
+def _gui_ctl() -> tuple[Path, float] | None:
+    """找到 enabled 且心跳新鲜的 gui_ctl.json; 返回 (路径, 年龄秒) 或 None。"""
+    now = time.time()
+    for rt in _runtime_candidates():
+        f = rt / "gui_ctl.json"
+        try:
+            info = json.loads(f.read_text(encoding="utf-8"))
+            age = now - f.stat().st_mtime
+            if info.get("enabled") and age < 10.0:
+                return f, age
+        except Exception:
+            continue
+    return None
+
+
+def gui_alive() -> bool:
+    """桌面版是否在跑 (任一 runtime 的控制面心跳新鲜)。"""
+    return _gui_ctl() is not None
 
 
 def post_to_gui(cmd: str, args: dict | None = None, wait_s: float = 10.0):
@@ -502,8 +521,12 @@ def post_to_gui(cmd: str, args: dict | None = None, wait_s: float = 10.0):
     超时不视为失败: 后端 cmd_* 都是"受理即返回", 长任务进度在界面里看。
     """
     import uuid
-    inbox = RUNTIME / "ctl" / "inbox"
-    done_dir = RUNTIME / "ctl" / "done"
+    hit = _gui_ctl()
+    if hit is None:
+        return False, "找不到在跑的桌面版"
+    rt = hit[0].parent
+    inbox = rt / "ctl" / "inbox"
+    done_dir = rt / "ctl" / "done"
     try:
         inbox.mkdir(parents=True, exist_ok=True)
         done_dir.mkdir(parents=True, exist_ok=True)
