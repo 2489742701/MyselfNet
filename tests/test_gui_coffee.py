@@ -559,6 +559,27 @@ def test_delay_level_relative_bands():
     assert gc._delay_level(None, 500) == "muted"
 
 
+def test_row_ping_color_follows_relative_best(win, qapp, monkeypatch):
+    """列表行的延迟颜色跟随主窗基准: 全池最快 800ms 时, 950ms 必须显绿。
+
+    (旧固定档 400ms 会把它误判成红 —— 用户明确要的"相对分档"在行渲染真实生效)
+    """
+    rows = [
+        {"name": "慢一点的", "delay_ms": 950, "site": "谷歌", "speed": "1 Mbps",
+         "current": False, "g_ok": True, "dead": False, "flap": False},
+        {"name": "最快的", "delay_ms": 800, "site": "谷歌", "speed": "1 Mbps",
+         "current": False, "g_ok": True, "dead": False, "flap": False},
+    ]
+    win.backend.nodes = lambda query="", limit=200: rows
+    win.open_nodes()
+    dlg = win._nodes_dialog
+    win._fastest_ms = 800
+    dlg.reload_rows()
+    pl = dlg.row_labels["慢一点的"][2]
+    assert win.theme["accent_on"] in pl.styleSheet(), \
+        f"950ms 应以基准 800 判绿, 实际样式: {pl.styleSheet()}"
+
+
 def test_apps_launch_closes_dialog_and_toasts(win, qapp, monkeypatch):
     """点软件行: 立刻收起二级菜单, 并在主界面提示「正在打开 XX…」。
 
