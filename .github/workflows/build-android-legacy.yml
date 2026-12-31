@@ -1,0 +1,78 @@
+# Android 4.1 (API 16) 代理内核自动编译
+#
+# 背景: 官方新版客户端(面向 API21+)在 4.x 上崩溃; 本项目用老 NDK 目标链
+# (NDK r21d + i686/armv7 的 android16 clang) + 指定 Go 版本自行编译,
+# 已在 api16_x86 模拟器实测可运行并真实出网 (anytls/vless/vmess 全协议栈).
+#
+# 产物: android-386(模拟器/x86 设备) + android-armv7(真机) 两份 sing-box 二进制.
+name: Build Android Legacy (API 16)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sing_box_tag:
+        description: "sing-box 源码 tag"
+        required: false
+        default: "v1.12.4"
+
+jobs:
+  build-android-legacy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - goarch: "386"
+            clang_target: "i686-linux-android16"
+            asset_name: "android-386"
+          - goarch: "arm"
+            clang_target: "armv7a-linux-androideabi16"
+            asset_name: "android-armv7"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Go 1.23.4
+        run: |
+          curl -fsSL -o go.tgz https://go.dev/dl/go1.23.4.linux-amd64.tar.gz
+          tar -C "$HOME" -xzf go.tgz
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          go version
+
+      - name: Install NDK r21d
+        run: |
+          curl -fsSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r21d-linux-x86_64.zip
+          mkdir -p "$HOME/ndk"
+          unzip -q ndk.zip -d "$HOME/ndk"
+          echo "NDK=$HOME/ndk/android-ndk-r21d" >> "$GITHUB_ENV"
+
+      - name: Fetch sing-box source
+        run: |
+          tag="${{ github.event.inputs.sing_box_tag || 'v1.12.4' }}"
+          curl -fsSL -o src.zip "https://codeload.github.com/SagerNet/sing-box/zip/refs/tags/${tag}"
+          unzip -q src.zip -d "$HOME/src"
+          mv "$HOME/src"/sing-box-* "$HOME/src/sing-box"
+          echo "SRC=$HOME/src/sing-box" >> "$GITHUB_ENV"
+
+      - name: Build ${{ matrix.asset_name }}
+        env:
+          GOOS: android
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 1
+          CC: ${{ env.NDK }}/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.clang_target }}-clang
+          CXX: ${{ env.NDK }}/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.clang_target }}-clang++
+          GOTMPDIR: /tmp/gotmp
+        run: |
+          mkdir -p "$GOTMPDIR"
+          cd "$SRC"
+          go build -trimpath \
+            -ldflags "-extld=${CC}" \
+            -o "${{ matrix.asset_name }}" ./cmd/sing-box
+          file "${{ matrix.asset_name }}"
+
+      - name: Upload ${{ matrix.asset_name }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-${{ matrix.asset_name }}-api16
+          path: ${{ matrix.asset_name }}
+          retention-days: 30
