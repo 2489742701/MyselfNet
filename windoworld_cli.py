@@ -17,6 +17,7 @@ windoworld 命令行版 (CLI)
   windoworld-cli route use <序号|名称>   切换线路
   windoworld-cli route add <URI|订阅链接> 添加自定义线路
   windoworld-cli node list|undo [序号]    被自动删除的节点: 查看/恢复 (两次机会已给才删)
+  windoworld-cli app launch|close <名>   启动 / 结束应用 (close = 软件盒「退出」的命令行版)
   windoworld-cli download <URL>          经代理下载 (断点续传)
   windoworld-cli app list|launch|add     应用启动器
   windoworld-cli serve                   常驻: 启动代理 + 自动抓取/测速
@@ -35,6 +36,7 @@ import time
 from pathlib import Path
 
 import proxy_test as pt
+import smart_tools          # 模块级: _find_app/cmd_app/via_gui 都要用它, 别再按需 import
 
 from proxy_common import (
     BEST_FILE, CORE_LOCK, MIXED_PORT, RESULT_FILE, ROOT, RUNTIME,
@@ -479,6 +481,16 @@ def cmd_app(args: argparse.Namespace) -> int:
             return 1
         print(f"✓ 已启动: {app['name']} (走代理 127.0.0.1:{MIXED_PORT})")
         return 0
+    if args.app_cmd == "close":
+        app = _find_app(args.name)
+        if not app:
+            print(f"未找到应用: {args.name} (用 app list 查看)")
+            return 1
+        from smart_tools import close_running_app
+        ok = close_running_app(app["exe"])
+        name = Path(app["exe"]).name
+        print(f"✓ 已退出 {name}" if ok else f"✗ {name} 未在运行或退出失败")
+        return 0 if ok else 1
     return 0
 
 
@@ -611,6 +623,14 @@ def via_gui(args, use_gui: bool) -> int | None:
             print(f"未找到应用: {args.name} (用 app list 查看)")
             return 1
         ok, m = post_to_gui("launch_app", {"exe": app["exe"]})
+        print(m)
+        rc = 0 if ok else 1
+    elif c == "app" and args.app_cmd == "close":
+        app = _find_app(args.name)
+        if app is None:
+            print(f"未找到应用: {args.name} (用 app list 查看)")
+            return 1
+        ok, m = post_to_gui("close_app", {"exe": app["exe"]})
         print(m)
         rc = 0 if ok else 1
     if rc is not None:
@@ -831,7 +851,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--filename", help="保存文件名")
     p.set_defaults(func=cmd_download)
 
-    p = sub.add_parser("app", help="应用启动器: list / launch / add")
+    p = sub.add_parser("app", help="应用启动器: list / launch / add / close")
     asub = p.add_subparsers(dest="app_cmd")
     rp = asub.add_parser("list", help="列出应用")
     rp.set_defaults(func=cmd_app)
@@ -842,6 +862,9 @@ def build_parser() -> argparse.ArgumentParser:
     rp = asub.add_parser("add", help="添加应用")
     rp.add_argument("exe", help="程序 exe 路径")
     rp.add_argument("--name", help="显示名称")
+    rp.set_defaults(func=cmd_app)
+    rp = asub.add_parser("close", help="结束某应用的全部进程 (软件盒「退出」的命令行版)")
+    rp.add_argument("name", help="应用名 (如 edge)")
     rp.set_defaults(func=cmd_app)
 
     p = sub.add_parser("install", help="把当前打包目录安装到 %%LOCALAPPDATA%%\\Programs\\windoworld-cli")
@@ -884,7 +907,7 @@ def main(argv: list[str] | None = None) -> int:
         c = getattr(args, "cmd", None)
         driven = (c in ("start", "stop", "test", "fetch")
                   or (c == "route" and getattr(args, "route_cmd", None) == "use")
-                  or (c == "app" and getattr(args, "app_cmd", None) == "launch"))
+                  or (c == "app" and getattr(args, "app_cmd", None) in ("launch", "close")))
         if driven and not gui_alive():
             print("!! 桌面版没在运行 (控制面心跳缺失): 无法 --gui 驱动。")
             print("   先启动 windoworld, 或去掉 --gui 走本地模式。")

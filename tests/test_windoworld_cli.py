@@ -86,3 +86,45 @@ def test_node_list_and_undo(iso, capsys):
     assert "bad.com" in out and "反复连不上" in out
     assert wc.main(["node", "undo", "1"]) == 0
     assert not pc.is_banned(ident)
+
+
+def test_app_close_command(iso, monkeypatch, capsys):
+    """app close <名>: 按映像名结束该应用全部进程 (软件盒「退出」的命令行版)。"""
+    import windoworld_cli as wc
+    import smart_tools
+    fake = {"name": "DemoApp", "exe": r"C:\Program Files\Demo\app.exe"}
+    monkeypatch.setattr(smart_tools, "load_apps", lambda: [fake])
+    closed = {}
+    monkeypatch.setattr(smart_tools, "close_running_app",
+                        lambda exe, timeout=8.0: closed.setdefault("exe", exe) and True)
+    assert wc.main(["app", "close", "demo"]) == 0
+    assert closed.get("exe") == fake["exe"]
+    assert "已退出 app.exe" in capsys.readouterr().out
+
+
+def test_via_gui_app_close(iso, monkeypatch, capsys):
+    """--gui app close 也走信箱驱动运行中的桌面版。"""
+    import windoworld_cli as wc
+    import smart_tools
+    fake = {"name": "DemoApp", "exe": r"C:\Program Files\Demo\app.exe"}
+    monkeypatch.setattr(smart_tools, "load_apps", lambda: [fake])
+    monkeypatch.setattr(wc, "_runtime_candidates", lambda: [wc.RUNTIME])
+    (wc.RUNTIME / "gui_ctl.json").write_text('{"enabled": true}', encoding="utf-8")
+
+    def server():
+        inbox = wc.RUNTIME / "ctl" / "inbox"
+        done = wc.RUNTIME / "ctl" / "done"
+        for _ in range(80):
+            for f in inbox.glob("*.json"):
+                if (done / f.name).exists():
+                    continue
+                req = json.loads(f.read_text(encoding="utf-8"))
+                (done / f.name).write_text(json.dumps(
+                    {"ok": True, "msg": "已在界面侧受理: " + req["cmd"]}), encoding="utf-8")
+            time.sleep(0.1)
+
+    threading.Thread(target=server, daemon=True).start()
+    args = argparse.Namespace(cmd="app", app_cmd="close", name="demo")
+    rc = wc.via_gui(args, True)
+    assert rc == 0
+    assert "close_app" in capsys.readouterr().out
