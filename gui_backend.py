@@ -564,6 +564,8 @@ class Backend:
                 self.cmd_select_node(str(a.get("name") or ""))
             elif cmd == "launch_app":
                 self.cmd_launch_app(str(a.get("exe") or ""))
+            elif cmd == "close_app":
+                self.cmd_close_app(str(a.get("exe") or ""))
             elif cmd == "global":
                 self.cmd_global(bool(a.get("on")))
             else:
@@ -1512,6 +1514,31 @@ class Backend:
             self._emit("msg", "软件不存在, 请刷新软件盒子")
             return
         self._guarded_launch(app, app.get("home") or None, "backend-launch-app", "软件")
+
+    def cmd_app_running(self, exe: str) -> bool:
+        """该软件现在是否在运行 (按映像名探测; 供软件盒显示「退出」入口)。"""
+        try:
+            from smart_tools import _proc_running
+            return bool(_proc_running(str(exe)))
+        except Exception:
+            return False
+
+    def cmd_close_app(self, exe: str) -> None:
+        """结束该软件的全部进程 (软件盒的「退出」= 关掉用户刚启动的程序)。"""
+        name = Path(str(exe)).name
+        try:
+            from smart_tools import close_running_app
+            ok = close_running_app(str(exe))
+        except Exception as e:
+            self._log(f"!! 退出 {name} 失败: {type(e).__name__}: {e}")
+            return
+        self._log(f"{'✓ 已退出' if ok else '!! 退出未成功'} {name}")
+        self._emit("status")
+        # 让界面上的「退出」按钮尽快消失 (行状态轮询也会兜底)
+        try:
+            self._nodes_cache = None
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ 启动自动化 (数据过期自动抓+测速+启动核心)
     def startup(self) -> None:
