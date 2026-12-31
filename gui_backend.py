@@ -143,6 +143,7 @@ class Backend:
         self._ctl_thread = None               # CLI 控制面轮询线程 (start_control 起, daemon)
         self._ctl_enabled = False             # 控制面开关 (False 时循环退出并写 enabled=false)
         self._result_key = None               # 上次见到的结果文件指纹 (外部改动→清节点缓存)
+        self._ban_key = None                  # 封禁表指纹 (删了/恢复了节点→清节点缓存)
         # ---- 轮询线程
         self._poll_tick = threading.Event()
         self._closing = threading.Event()
@@ -468,6 +469,16 @@ class Backend:
                 self._check_result_changed()
             except Exception:
                 pass
+            # 封禁表变化 (测速汇总删节点 / 人工恢复) → 同样作废旧缓存并刷新
+            try:
+                bst = pc.BAN_FILE.stat()
+                bk = (bst.st_mtime_ns, bst.st_size)
+            except Exception:
+                bk = None
+            if bk != self._ban_key:
+                self._ban_key = bk
+                self._nodes_cache = None
+                self._emit("status")
             self._poll_tick.wait(3)
             self._poll_tick.clear()
 

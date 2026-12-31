@@ -16,6 +16,7 @@ windoworld 命令行版 (CLI)
   windoworld-cli route list [--search X] 列出手动选线路列表
   windoworld-cli route use <序号|名称>   切换线路
   windoworld-cli route add <URI|订阅链接> 添加自定义线路
+  windoworld-cli node list|undo [序号]    被自动删除的节点: 查看/恢复 (两次机会已给才删)
   windoworld-cli download <URL>          经代理下载 (断点续传)
   windoworld-cli app list|launch|add     应用启动器
   windoworld-cli serve                   常驻: 启动代理 + 自动抓取/测速
@@ -481,6 +482,39 @@ def cmd_app(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- 节点封禁 (删除)
+def cmd_node(args: argparse.Namespace) -> int:
+    """硬封禁管理: list 查看被删节点 / undo 恢复 (自动删除发生在测速汇总时)。"""
+    from proxy_common import load_bans, unban_node
+
+    bans = load_bans()
+    if args.node_cmd == "list":
+        if not bans:
+            print("没有被封禁的节点")
+            return 0
+        for i, (ident, info) in enumerate(bans.items(), 1):
+            when = str((info or {}).get("banned_at") or "")
+            why = str((info or {}).get("reason") or "")
+            print(f"{i:>3}  {ident}   [{why} · {when}]")
+        print(f"共 {len(bans)} 个已移出节点池; 恢复: windoworld-cli node undo <序号>")
+        return 0
+    target = args.target
+    ident = None
+    if target.isdigit():
+        keys = list(bans.keys())
+        idx = int(target) - 1
+        if 0 <= idx < len(keys):
+            ident = keys[idx]
+    elif target in bans:
+        ident = target
+    if ident is None:
+        print(f"未找到封禁项: {target} (用 windoworld-cli node list 查看)")
+        return 1
+    ok = unban_node(ident)
+    print(f"✓ 已恢复节点: {ident}" if ok else "恢复失败")
+    return 0 if ok else 1
+
+
 # ---------------------------------------------------------------- GUI 控制面 (--gui)
 def _runtime_candidates() -> list[Path]:
     """可能存放运行中桌面版状态的目录: 本进程 runtime + 标准安装位。
@@ -820,6 +854,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("shortcut", help="创建桌面快捷方式")
     p.set_defaults(func=cmd_shortcut)
 
+    p = sub.add_parser("node", help="节点封禁管理 (反复连不上的节点会被自动删除): list / undo")
+    nsub = p.add_subparsers(dest="node_cmd")
+    np_ = nsub.add_parser("list", help="列出已被移出节点池的节点")
+    np_.set_defaults(func=cmd_node)
+    np_ = nsub.add_parser("undo", help="恢复某个被删除的节点")
+    np_.add_argument("target", help="list 里的序号或完整身份串")
+    np_.set_defaults(func=cmd_node)
+
     return ap
 
 
@@ -858,6 +900,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if getattr(args, "cmd", None) == "app" and not getattr(args, "app_cmd", None):
         ap.parse_args(["app", "--help"])
+        return 0
+    if getattr(args, "cmd", None) == "node" and not getattr(args, "node_cmd", None):
+        ap.parse_args(["node", "--help"])
         return 0
     try:
         return int(args.func(args) or 0)

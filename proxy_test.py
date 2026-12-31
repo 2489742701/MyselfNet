@@ -1021,9 +1021,10 @@ def run_test(limit: int = 0, workers: int = FAST_WORKERS, timeout_ms: int = 5000
             st_dead = record_results(results)
             if st_dead.get("skipped"):
                 _log("本轮一个节点都没测通, 判定为本机网络问题, 失效表保持不变")
-            elif st_dead["newly_dead"] or st_dead["recovered"]:
-                _log(f"失效表更新: 新增拉黑 {st_dead['newly_dead']} 个, 恢复 {st_dead['recovered']} 个, "
-                     f"当前拉黑 {st_dead['total']} 个")
+            elif st_dead["newly_dead"] or st_dead["recovered"] or st_dead.get("newly_banned"):
+                _log(f"节点处置: 停用 {st_dead['newly_dead']} 个, 直接删除 "
+                     f"{st_dead.get('newly_banned', 0)} 个 (两次机会已给), "
+                     f"恢复 {st_dead['recovered']} 个, 当前停用 {st_dead['total']} 个")
         except Exception as e:
             _log(f"更新失效表失败: {e}")
 
