@@ -18,9 +18,8 @@ FILES = sys.argv[1:] or [
     "gui_presenter.py",
     "tests/test_gui_coffee.py",
 ]
-MSG = ("feat(ban): 连续2次测速失败即自动移出节点池 (ban_nodes.json, load_proxies "
-       "全来源过滤, 仅人工 node undo 可恢复); 修复阈值事件因字典同引用永不触发的老 bug; "
-       "CLI 新增 node list|undo; v1.4.17")
+MSG = ("feat(ui): 延迟配色改相对分档 —— 以本批最快为基准 (×1.25 绿 / ×2 黄 / 更高红), "
+       "全池偏慢或偏快都按比例走; 无基准退回固定档兜底; v1.4.18")
 
 
 def token() -> str:
