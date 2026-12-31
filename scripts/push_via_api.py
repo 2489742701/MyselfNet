@@ -18,8 +18,8 @@ FILES = sys.argv[1:] or [
     "gui_presenter.py",
     "tests/test_gui_coffee.py",
 ]
-MSG = ("feat(ui): 延迟配色改相对分档 —— 以本批最快为基准 (×1.25 绿 / ×2 黄 / 更高红), "
-       "全池偏慢或偏快都按比例走; 无基准退回固定档兜底; v1.4.18")
+MSG = ("fix(ui): 列表行延迟相对配色取不到基准 (误用 QWidget.window() 方法) 已修; "
+       "基准纳入行差量签名防颜色陈旧; v1.4.19")
 
 
 def token() -> str:
