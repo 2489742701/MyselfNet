@@ -258,3 +258,15 @@ window.WINDOWORLD_CONTRACT = {
 - 没有桥（纯浏览器打开）时页面只显示「未连接后端」，不显示任何假数据；
   将来接 QtWebEngine / WebView / 本地桥（`QWebChannel` 或 `window.chrome.webview.postMessage`）时，
   只需把 `WINDOWORLD_CONTRACT` 四个方法转发到 `gui_backend.Backend` 即可，页面无需再改。
+
+---
+
+## 8. CLI ↔ 界面控制面（有头模式双端一体）
+
+桌面版运行时开启本机控制面（心跳/信箱均在 `runtime/`）：
+
+- 标记/心跳 `runtime/gui_ctl.json`（`enabled` + `pid` + `heartbeat`，原子写、1s 刷新；桌面版退出时置 `enabled=false`）。
+- 信箱 `runtime/ctl/inbox/*.json`（投递方原子写）→ 后端轮询线程分派到**既有 `cmd_*`** → 回执 `runtime/ctl/done/<同名>.json`（`{ok, msg, at}`，原子写）。
+- CLI 侧：`windoworld-cli --gui <cmd>`（或 `WINDOWORLD_GUI=1`）。驱动类命令（start / stop / test / fetch / route use / app launch）走信箱，由运行中的桌面版执行；只读与本地产物类（status / route list / add / download / serve / install / autostart / shortcut / selfcheck）始终本地执行。桌面版不在跑时驱动类命令明确报错（不静默回退本地，避免两边同时操作核心）。
+- 反向同步：`RESULT_FILE` 被外部改写（如 CLI 直接测速）时，后端轮询检测到指纹变化即作废旧节点缓存并刷新界面——前后端共用同一份数据，任一端的结果另一端立即可见。
+- 设计约束：CLI 与 GUI **不各写各的盘**；一切状态变更经同一套 `cmd_*` 入口（选线、测速、抓取、启停），规则只有一处实现。
