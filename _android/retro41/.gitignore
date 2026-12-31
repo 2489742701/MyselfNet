@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+# 内核二进制体积大 (约 32MB x2), 由 NDK 工具链按 tools/build_sb*.bat 或
+# GitHub Actions (.github/workflows/build-android-legacy.yml) 产出后放入 assets/。
+app/src/main/assets/singbox_x86
+app/src/main/assets/singbox_armv7
