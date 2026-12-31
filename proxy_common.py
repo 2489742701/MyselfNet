@@ -59,6 +59,7 @@ ALIVE_FILE = ROOT / "output" / "alive_nodes.json"
 URI_CACHE = RUNTIME / "uri_proxies.json"
 CUSTOM_FILE = RUNTIME / "custom_routes.json"
 DEAD_FILE = RUNTIME / "dead_nodes.json"
+BAN_FILE = RUNTIME / "ban_nodes.json"     # 硬封禁: 从节点池物理移除 (与失效表"排末尾可复活"不同)
 G_HISTORY_FILE = RUNTIME / "g_history.json"   # 每节点近 N 轮 Google 可达性 (抖动判定)
 
 # 测速断点缓存: 一轮延迟测速被取消时, 已测过的节点结果先存这里 (带 result_id)。
@@ -680,10 +681,12 @@ def record_results(results: list[dict]) -> dict:
     now = time.time()
     recovered = 0
     newly_dead = 0
+    newly_banned = 0
     ok_count = sum(1 for r in results if r.get("ok"))
     if results and ok_count == 0:
         # 一个都测不通 —— 判定为本机网络问题, 保留原失效表
-        return {"recovered": 0, "newly_dead": 0, "total": len(dead), "skipped": True}
+        return {"recovered": 0, "newly_dead": 0, "newly_banned": 0,
+                "total": len(dead), "skipped": True}
     # 旧格式失效记录迁移: 旧身份键只有 4 段 (协议|服务器|端口|凭据), 新身份键
     # 有 7 段。旧记录不迁移的话, 之前拉黑的节点会被集体"复活"。
     #
@@ -740,19 +743,23 @@ def record_results(results: list[dict]) -> dict:
                 recovered += 1
             continue
         e = _dead_entry(dead.get(ident)) or {"fails": 0, "first_fail": now, "last_fail": now}
-        e["fails"] = int(e.get("fails", 0)) + 1
+        prev_fails = int(e.get("fails", 0))   # 必须在 +1 **之前**取: e 与表中对象同引用,
+        e["fails"] = prev_fails + 1           # 事后再取 prev 只会拿到刚写的新值, 事件永不触发
         e["last_fail"] = now
         e.setdefault("first_fail", now)
-        prev = _dead_entry(dead.get(ident)) or {}
-        if e["fails"] >= DEAD_THRESHOLD and int(prev.get("fails", 0)) < DEAD_THRESHOLD:
+        if e["fails"] >= DEAD_THRESHOLD and prev_fails < DEAD_THRESHOLD:
             newly_dead += 1
+            # 已经给过两次机会 (DEAD_THRESHOLD): 永久移出节点池, 不再给第三次
+            if ban_node(ident, reason=f"连续 {int(e['fails'])} 次测速连不上"):
+                newly_banned += 1
         dead[ident] = e
     # 清理过期记录: 以 **首次失败时间** 为准, 而不是 last_fail ——
     # 用 last_fail 的话每次失败都会刷新时间戳, 黑名单永远不会过期。
     dead = {k: v for k, v in dead.items()
             if now - float((_dead_entry(v) or {}).get("first_fail", 0)) < DEAD_TTL_HOURS * 3600}
     save_dead(dead)
-    return {"recovered": recovered, "newly_dead": newly_dead, "total": len(dead)}
+    return {"recovered": recovered, "newly_dead": newly_dead,
+            "newly_banned": newly_banned, "total": len(dead)}
 
 
 G_WINDOW = 5        # 抖动回溯窗口 (轮)
@@ -828,6 +835,75 @@ def is_flapping(ident: str) -> bool:
     flips = sum(1 for a, b in zip(seq, seq[1:]) if a != b)
     succ = sum(1 for x in seq if x)
     return flips >= G_FLIPS and succ * 5 < len(seq) * 4
+
+
+# ---------------------------------------------------------------- 硬封禁 (给两次机会→删除)
+_BAN_CACHE: tuple = (None, {})
+
+
+def load_bans() -> dict:
+    """被封禁的节点身份 → {"reason","banned_at"}; 带文件指纹缓存。"""
+    global _BAN_CACHE
+    try:
+        st = BAN_FILE.stat()
+        key = (str(BAN_FILE), st.st_mtime_ns, st.st_size)
+    except Exception:
+        return {}
+    if _BAN_CACHE[0] == key:
+        return _BAN_CACHE[1]
+    try:
+        d = json.loads(BAN_FILE.read_text(encoding="utf-8"))
+        bans = dict((d.get("nodes") or {})) if isinstance(d, dict) else {}
+    except Exception:
+        bans = {}
+    _BAN_CACHE = (key, bans)
+    return bans
+
+
+def save_bans(bans: dict) -> None:
+    global _BAN_CACHE
+    try:
+        _write_json(BAN_FILE, {"version": 1, "nodes": bans})
+    except Exception as e:
+        log(f"写入 {BAN_FILE.name} 失败: {e}")
+        return
+    try:
+        st = BAN_FILE.stat()
+        _BAN_CACHE = ((str(BAN_FILE), st.st_mtime_ns, st.st_size), bans)
+    except Exception:
+        pass
+
+
+def is_banned(ident: str) -> bool:
+    return str(ident) in load_bans()
+
+
+def ban_node(ident: str, reason: str = "反复连不上") -> bool:
+    """把节点永久移出节点池 (所有来源统一在 load_proxies 里过滤)。
+
+    与失效表的区别: 失效=排末尾+7 天自动复活+测通即回; 封禁=**删除**, 只有
+    人工 `windoworld-cli node ban undo` 能恢复。用户拍板: "给两次机会,
+    下次还这样就把它删掉" —— 两次 = record_results 的 DEAD_THRESHOLD。
+    """
+    ident = str(ident)
+    bans = load_bans()
+    if ident in bans:
+        return False
+    bans[ident] = {"reason": reason, "banned_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    save_bans(bans)
+    log(f"⛔ 已把节点移出节点池 ({reason}): {ident}")
+    return True
+
+
+def unban_node(ident: str) -> bool:
+    """恢复一个被封禁的节点 (回到节点池, 下一轮测速起参与)。"""
+    bans = load_bans()
+    if str(ident) not in bans:
+        return False
+    bans.pop(str(ident), None)
+    save_bans(bans)
+    log(f"✓ 已恢复节点: {ident}")
+    return True
 
 
 def mark_dead(identities: list[str], ttl_hours: int = DEAD_TTL_HOURS) -> int:
@@ -995,6 +1071,16 @@ def load_proxies(use_cache: bool = True, include_dead: bool = True) -> list[dict
                 proxies.append(p)
     except Exception as e:
         log(f"URI 转换补全失败: {e}")
+
+    # 硬封禁 (删除): 反复连不上的节点直接从池子里消失, 所有来源统一过滤。
+    # 与失效表不同: 不给复活机会, 只能人工 node ban undo 恢复。
+    bans = load_bans()
+    if bans:
+        before = len(proxies)
+        proxies = [p for p in proxies if not (identity_variants(p) & set(bans))]
+        removed = before - len(proxies)
+        if removed:
+            log(f"已移除 {removed} 个被封禁节点")
 
     # 失效节点处理
     # include_dead=False: 直接剔除 (给 build_config 之类的场景用)
