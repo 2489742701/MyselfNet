@@ -1020,7 +1020,36 @@ class AppsDialog(BasePopupDialog):
         self.body_layout.addStretch(1)
 
         self._app_rows: dict[str, QPushButton] = {}   # exe → 行按钮
+        self._kill_rows: dict[str, QPushButton] = {}  # exe → 「退出」按钮 (运行中才显示)
         self.reload_rows()
+        # 运行态轮询 (只在弹窗可见时): 程序跑起来 → 行尾出现「✕ 退出」
+        self._alive_timer = QTimer(self)
+        self._alive_timer.setInterval(2000)
+        self._alive_timer.timeout.connect(self.refresh_running_state)
+
+    def _kill_row_qss(self) -> str:
+        """行尾「退出」小按钮 (警示色描边, 悬停反白)。"""
+        t = self.theme
+        return (f"QPushButton {{ background: {t['bg_soft']}; color: {t['accent_err']};"
+                f" border-radius: 10px; font-size: 11px; font-weight: 700; padding: 0 8px; }}"
+                f"QPushButton:hover {{ background: {t['accent_err']}; color: #fff; }}")
+
+    def refresh_running_state(self):
+        """按后端探活刷新各行「退出」按钮显隐 (= 程序是否还在跑)。"""
+        for exe, kb in getattr(self, "_kill_rows", {}).items():
+            try:
+                kb.setVisible(bool(self.backend.cmd_app_running(exe)))
+            except Exception:
+                pass
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._alive_timer.start()
+        QTimer.singleShot(300, self.refresh_running_state)
+
+    def hideEvent(self, event):
+        self._alive_timer.stop()
+        super().hideEvent(event)
 
     def _row_qss(self, current: bool) -> str:
         """软件行按钮 QSS (与线路行同款: 白底圆角, 启动过的行加主色描边)。"""
@@ -1042,6 +1071,10 @@ class AppsDialog(BasePopupDialog):
         apps = self.backend.cmd_apps()
         for a in apps:
             exe = str(a.get("exe") or "")
+            row = QWidget()
+            hbox = QHBoxLayout(row)
+            hbox.setContentsMargins(0, 0, 0, 0)
+            hbox.setSpacing(6)
             btn = QPushButton(a.get("name") or Path(exe).stem)
             btn.setIcon(self._app_icon(a.get("icon_b64")))
             btn.setIconSize(QSize(22, 22))
@@ -1050,8 +1083,19 @@ class AppsDialog(BasePopupDialog):
             btn.setToolTip(exe)
             btn.setStyleSheet(self._row_qss(False))
             btn.clicked.connect(lambda _=False, e=exe: self._launch(e))
-            self.list_layout.addWidget(btn)
+            hbox.addWidget(btn, 1)
+            # 「退出」: 程序跑起来才出现 (每 2s 探活), 点了结束它的全部进程
+            kb = QPushButton("✕ 退出")
+            kb.setFixedSize(72, self.ROW_H)
+            kb.setCursor(Qt.PointingHandCursor)
+            kb.setToolTip(f"结束 {Path(exe).name} 的全部进程 (先正常关闭, 不行再强杀)")
+            kb.setStyleSheet(self._kill_row_qss())
+            kb.clicked.connect(lambda _=False, e=exe: self._close_app(e))
+            kb.hide()
+            hbox.addWidget(kb)
+            self.list_layout.addWidget(row)
             self._app_rows[exe] = btn
+            self._kill_rows[exe] = kb
         if not apps:
             empty = QLabel("还没有软件, 点「＋ 添加软件…」加一个")
             empty.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 11px;")
@@ -1089,6 +1133,19 @@ class AppsDialog(BasePopupDialog):
         if self.window is not None and hasattr(self.window, "show_toast"):
             self.window.show_toast(f"正在打开 {name}…", 4000)
         self.backend.cmd_launch_app(exe)
+
+    def _close_app(self, exe: str):
+        """点「退出」→ 后端结束该软件的全部进程 (taskkill 先礼后兵)。
+
+        用户报障: 启动 Edge 后软件盒里没有"关闭退出"的出口。程序还在跑时
+        行尾会有这个按钮; 点了立刻提示 + 稍后按钮自动消失。
+        """
+        name = Path(exe).name
+        if self.window is not None and hasattr(self.window, "show_toast"):
+            self.window.show_toast(f"正在退出 {name}…", 2500)
+        self.backend.cmd_close_app(exe)
+        # 立即回读一次状态, 让按钮马上消失 (不用等下一轮 2s 轮询)
+        QTimer.singleShot(900, self.refresh_running_state)
 
     def _add_app(self):
         """选一个 exe 加进软件盒子 (QFileDialog; 名字默认取文件名)。"""
