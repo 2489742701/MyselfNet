@@ -63,6 +63,8 @@ public class MainActivity extends Activity {
             String result;
             try {
                 java.net.URL url = new java.net.URL("http://example.com/");
+                // 端到端自检: 不设任何代理, 全局 VPN 下 App 自身流量走
+                // tun->tun2socks->sing-box->节点; 拿到 200 即证明整条独立链路可用。
                 java.net.HttpURLConnection conn =
                         (java.net.HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(15000);
