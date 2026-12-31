@@ -1135,6 +1135,12 @@ class CoffeeWindow(QWidget):
         threading.Thread(target=self.backend.cmd_apps, daemon=True,
                          name="prewarm-apps").start()
 
+        # CLI 控制面: 运行中的桌面版接受 windoworld-cli --gui 指挥 (同一套 cmd_*)
+        try:
+            self.backend.start_control()
+        except Exception:
+            pass
+
     # ------------------------------------------------------------ 构建界面
     def _build_ui(self):
         """搭界面: 顶栏(⚙ + Google 三态 + 状态胶囊) / 电源按钮 / 进度条 / 全局+拉取测速 / 当前线路条 / toast。"""
