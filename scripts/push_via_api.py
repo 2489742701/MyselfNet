@@ -18,8 +18,9 @@ FILES = sys.argv[1:] or [
     "gui_presenter.py",
     "tests/test_gui_coffee.py",
 ]
-MSG = ("fix(cli): --gui 扫描全部候选 runtime —— 源码 CLI 也能驱动安装版界面 "
-       "(跨开发目录/安装目录); v1.4.16")
+MSG = ("feat(ban): 连续2次测速失败即自动移出节点池 (ban_nodes.json, load_proxies "
+       "全来源过滤, 仅人工 node undo 可恢复); 修复阈值事件因字典同引用永不触发的老 bug; "
+       "CLI 新增 node list|undo; v1.4.17")
 
 
 def token() -> str:
