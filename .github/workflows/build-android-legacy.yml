@@ -71,6 +71,7 @@ jobs:
           file "${{ matrix.asset_name }}"
 
       - name: Release binary
+        working-directory: ${{ env.SRC }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-legacy-${{ github.run_number }}
