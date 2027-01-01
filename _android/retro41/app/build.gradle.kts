@@ -10,8 +10,8 @@ android {
         applicationId = "com.windoworld.retro41"
         minSdk = 16          // Android 4.1 —— 本 PoC 的目标底线
         targetSdk = 22       // 旧行为时代, 避开动态权限与后台限制变化
-        versionCode = 1
-        versionName = "0.1-poc"
+        versionCode = 2
+        versionName = "0.2-dnsfix"
     }
 
     compileOptions {

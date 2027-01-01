@@ -15,6 +15,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 标题栏(顶栏)同样带版本号, 与界面内大标题一致, 单一来源=versionName
+        setTitle("Retro41 v" + appVersion());
+        android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+
+        // 版本号放在最显眼位置: 顶部大字号标题, 从包信息读取(与 versionName 单一来源)
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("Retro41 v" + appVersion());
+        title.setTextSize(20);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        title.setPadding(24, 32, 24, 16);
+        root.addView(title);
+
         Button btn = new Button(this);
         btn.setText("连接 VPN");
         btn.setOnClickListener(v -> {
@@ -29,8 +42,6 @@ public class MainActivity extends Activity {
         Button test = new Button(this);
         test.setText("测试经代理出网");
         test.setOnClickListener(v -> testViaProxy());
-        android.widget.LinearLayout root = new android.widget.LinearLayout(this);
-        root.setOrientation(android.widget.LinearLayout.VERTICAL);
         root.addView(btn);
         root.addView(test);
         android.widget.TextView tv = new android.widget.TextView(this);
@@ -38,6 +49,15 @@ public class MainActivity extends Activity {
         tv.setPadding(12, 24, 12, 12);
         root.addView(tv);
         setContentView(root);
+    }
+
+    /** 应用版本号(来自 PackageInfo.versionName; 读取失败时给出显式占位, 不静默)。 */
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "unknown";
+        }
     }
 
     @Override
@@ -52,8 +72,10 @@ public class MainActivity extends Activity {
     }
 
     private void startTunnel() {
+        android.util.Log.i("retro41", "tunnel start, app version=" + appVersion());
         startService(new Intent(this, VpnTunnel.class));
-        Toast.makeText(this, "隧道服务已启动", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "隧道服务已启动 (Retro41 v" + appVersion() + ")",
+                Toast.LENGTH_SHORT).show();
     }
 
     /** 端到端自检: 直连 example.com / google, 全局 VPN 下 App 自身流量也走
