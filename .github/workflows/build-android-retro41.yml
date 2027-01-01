@@ -111,21 +111,49 @@ jobs:
           GOPROXY: https://goproxy.cn,direct
           CGO_ENABLED: '1'
         run: |
-          set -e
+          set +e
           export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
           export CCX86="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/i686-linux-android16-clang"
           export CCARM="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi16-clang"
-          curl -sL -o sb.tgz "https://ghproxy.net/https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz"
+          {
+            ok=""
+            for url in \
+              "https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz" \
+              "https://codeload.github.com/SagerNet/sing-box/tar.gz/refs/tags/${{ env.SING_BOX_TAG }}" \
+              "https://ghproxy.net/https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz" \
+              "https://mirror.ghproxy.com/https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz"; do
+              echo "== try $url"
+              if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o sb.tgz "$url"; then ok=1; break; fi
+            done
+            [ -n "$ok" ] || { echo "all sing-box sources failed"; exit 1; }
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sb-src.log"
+          rc=${PIPESTATUS[0]}
+          tail -10 "$GITHUB_WORKSPACE/sb-src.log"
+          [ $rc -ne 0 ] && exit $rc
+          set -e
           mkdir -p sb && tar xzf sb.tgz -C sb --strip-components=1
           cd sb
           mkdir -p ../out
-          GOOS=android GOARCH=386  CGO_ENABLED=1 CC="$CCX86" \
-            go build -trimpath -ldflags "-extld=$CCX86" -o ../out/singbox_x86 ./cmd/sing-box
-          GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC="$CCARM" \
-            go build -trimpath -ldflags "-extld=$CCARM" -o ../out/singbox_armv7 ./cmd/sing-box
+          set -o pipefail
+          {
+            GOOS=android GOARCH=386  CGO_ENABLED=1 CC="$CCX86" \
+              go build -trimpath -ldflags "-extld=$CCX86" -o ../out/singbox_x86 ./cmd/sing-box
+            GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC="$CCARM" \
+              go build -trimpath -ldflags "-extld=$CCARM" -o ../out/singbox_armv7 ./cmd/sing-box
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sb-build.log"
           cd ..
           cp out/singbox_x86   _android/retro41/app/src/main/assets/singbox_x86
           cp out/singbox_armv7 _android/retro41/app/src/main/assets/singbox_armv7
+
+      - name: Upload sing-box build logs on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sb-build-logs
+          path: |
+            sb-src.log
+            sb-build.log
+          if-no-files-found: ignore
 
       - name: Patch local.properties + assembleDebug
         run: |
