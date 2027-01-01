@@ -168,6 +168,9 @@ public class MainActivity extends Activity {
                         {"bing_intl", "https://www.bing.com/"},
                         // 对照: 大响应下载(100KB), 判定「分片/大包受损」假设
                         {"big_download", "https://speed.cloudflare.com/__down?bytes=100000"},
+                        // 对照: 同一路径(direct+protect)对不同 CDN IP 的可达性
+                        {"raw_ip_baidu", "http://103.235.47.188/"},
+                        {"raw_ip_bing", "http://202.89.233.100/"},
                 };
                 int pass = 0;
                 for (String[] c : cases) {
