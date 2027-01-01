@@ -113,8 +113,21 @@ jobs:
         run: |
           set +e
           export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
-          export CCX86="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/i686-linux-android16-clang"
-          export CCARM="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi16-clang"
+          BIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "== NDK dir: $ANDROID_NDK"
+            ls "$ANDROID_NDK"
+            echo "== toolchains bin (android*-clang):"
+            ls "$BIN" | grep -- '-clang' || echo "(no clang found)"
+            CCX86=$(ls "$BIN"/i686-linux-android*-clang 2>/dev/null | head -1)
+            CCARM=$(ls "$BIN"/armv7a-linux-androideabi*-clang 2>/dev/null | head -1)
+            echo "CCX86=$CCX86"
+            echo "CCARM=$CCARM"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sb-toolchain.log"
+          export CCX86 CCARM
+          [ -n "$CCX86" ] && [ -n "$CCARM" ] || { echo "no usable NDK clang"; exit 1; }
+          rc=${PIPESTATUS[0]}
+          [ $rc -ne 0 ] && exit $rc
           {
             ok=""
             for url in \
@@ -153,6 +166,7 @@ jobs:
           path: |
             sb-src.log
             sb-build.log
+            sb-toolchain.log
           if-no-files-found: ignore
 
       - name: Patch local.properties + assembleDebug
