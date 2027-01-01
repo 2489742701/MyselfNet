@@ -59,9 +59,14 @@ public class VpnTunnel extends VpnService {
                     alive = true;                 // API16 没有 Process.isAlive()
                 }
             }
-            if (alive && tun != null) {
+            boolean force = intent != null && intent.getBooleanExtra("force", false);
+            if (!force && alive && tun != null) {
                 Log.i(TAG, "already running, skip");
                 return START_STICKY;
+            }
+            if (alive || tun != null) {
+                Log.i(TAG, "force restart: tearing down old tunnel first");
+                stopAll();
             }
             String abi = Build.CPU_ABI;   // SUPPORTED_ABIS 是 API 21+; 本 App 目标 API16
             boolean x86 = abi != null && abi.contains("x86");

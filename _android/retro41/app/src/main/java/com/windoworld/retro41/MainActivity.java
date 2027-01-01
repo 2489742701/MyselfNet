@@ -94,12 +94,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 单站点探测(与自检同一通道: 全局 VPN 下 App 自身流量经隧道)。 */
+    /** 单站点探测。urlStr 前缀 "socks://" 时改经本机 SOCKS(127.0.0.1:10808, 内核入站)。 */
     private static String probe(String urlStr) {
         try {
-            java.net.URL url = new java.net.URL(urlStr);
-            java.net.HttpURLConnection conn =
-                    (java.net.HttpURLConnection) url.openConnection();
+            boolean viaSocks = urlStr.startsWith("socks://");
+            java.net.URL url = new java.net.URL(viaSocks ? urlStr.substring(8) : urlStr);
+            java.net.HttpURLConnection conn;
+            if (viaSocks) {
+                conn = (java.net.HttpURLConnection) url.openConnection(
+                        new java.net.Proxy(java.net.Proxy.Type.SOCKS,
+                                new java.net.InetSocketAddress("127.0.0.1", 10808)));
+            } else {
+                conn = (java.net.HttpURLConnection) url.openConnection();
+            }
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(12000);
             if ("https".equals(url.getProtocol())) {
@@ -124,6 +131,8 @@ public class MainActivity extends Activity {
                         {"example_http", "http://example.com/"},
                         {"google_204", "https://www.google.com/generate_204"},
                         {"bing_https", "https://cn.bing.com/"},
+                        // 注: 曾加「本机 SOCKS 对照」case, 因 Java SOCKS 会把代理端口
+                        // (10808) 误当目标端口发出(对 https URL), 结果不可用, 已移除。
                 };
                 int pass = 0;
                 for (String[] c : cases) {
@@ -185,8 +194,16 @@ public class MainActivity extends Activity {
         }
         Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
         if (tunnelRunning()) {
+            // 切换必须强制重建内核: stopService 是异步的, 紧随其后的 startService
+            // 可能被 VpnTunnel 的幂等判断当成重复请求跳过(实测切换不生效)。
             stopService(new Intent(this, VpnTunnel.class));
-            startService(new Intent(this, VpnTunnel.class));
+            try {
+                Thread.sleep(700);
+            } catch (InterruptedException ignored) {
+            }
+            Intent svc = new Intent(this, VpnTunnel.class);
+            svc.putExtra("force", true);
+            startService(svc);
         }
         recreate();
     }
