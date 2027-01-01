@@ -1021,6 +1021,7 @@ class AppsDialog(BasePopupDialog):
 
         self._app_rows: dict[str, QPushButton] = {}   # exe → 行按钮
         self._kill_rows: dict[str, QPushButton] = {}  # exe → 「退出」按钮 (运行中才显示)
+        self._state_rows: dict[str, QLabel] = {}      # exe → 右侧代理状态标签
         self.reload_rows()
         # 运行态轮询 (只在弹窗可见时): 程序跑起来 → 行尾出现「✕ 退出」
         self._alive_timer = QTimer(self)
@@ -1035,10 +1036,26 @@ class AppsDialog(BasePopupDialog):
                 f"QPushButton:hover {{ background: {t['accent_err']}; color: #fff; }}")
 
     def refresh_running_state(self):
-        """按后端探活刷新各行「退出」按钮显隐 (= 程序是否还在跑)。"""
+        """按后端探活刷新各行「退出」按钮显隐 (= 程序是否还在跑) 与右侧代理状态标签。"""
+        t = self.theme
         for exe, kb in getattr(self, "_kill_rows", {}).items():
             try:
-                kb.setVisible(bool(self.backend.cmd_app_running(exe)))
+                running = bool(self.backend.cmd_app_running(exe))
+                proxied = bool(getattr(self.backend, "cmd_app_proxied", lambda _e: False)(exe))
+                kb.setVisible(running)
+                st = self._state_rows.get(exe)
+                if st is not None:
+                    if proxied:
+                        st.setText("● 已代理")
+                        st.setStyleSheet(f"color:{t['accent_on']}; font-size:10.5px; font-weight:700;")
+                    elif running:
+                        # 在跑但不是经盒子代理启动的 (比如用户自己打开的 Edge) —— 明确区分,
+                        # 不再把"进程存在"误当成"已代理"
+                        st.setText("○ 运行中 · 未代理")
+                        st.setStyleSheet(f"color:{t['text_sub']}; font-size:10.5px;")
+                    else:
+                        st.setText("○ 未代理")
+                        st.setStyleSheet(f"color:{t['text_sub']}; font-size:10.5px;")
             except Exception:
                 pass
 
@@ -1062,12 +1079,15 @@ class AppsDialog(BasePopupDialog):
 
     def reload_rows(self):
         """按 backend.cmd_apps() 重建软件列表 (全删重建, 行数少这样最简单可靠)。"""
+        t = self.theme
         while self.list_layout.count():
             item = self.list_layout.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
         self._app_rows.clear()
+        self._kill_rows.clear()
+        self._state_rows.clear()
         apps = self.backend.cmd_apps()
         for a in apps:
             exe = str(a.get("exe") or "")
@@ -1093,9 +1113,15 @@ class AppsDialog(BasePopupDialog):
             kb.clicked.connect(lambda _=False, e=exe: self._close_app(e))
             kb.hide()
             hbox.addWidget(kb)
+            # 右侧代理状态: 「● 已代理」= 经盒子走代理启动且在跑; 否则「○ 未代理」
+            st = QLabel("○ 未代理")
+            st.setStyleSheet(f"color:{t['text_sub']}; font-size:10.5px;")
+            st.setFixedWidth(96)
+            hbox.addWidget(st)
             self.list_layout.addWidget(row)
             self._app_rows[exe] = btn
             self._kill_rows[exe] = kb
+            self._state_rows[exe] = st
         if not apps:
             empty = QLabel("还没有软件, 点「＋ 添加软件…」加一个")
             empty.setStyleSheet(f"color: {self.theme['text_sub']}; font-size: 11px;")

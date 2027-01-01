@@ -621,6 +621,11 @@ def test_apps_row_has_kill_button_when_running(win, qapp, monkeypatch):
     monkeypatch.setattr(win.backend, "cmd_app_running", lambda e: True)
     dlg.refresh_running_state()
     assert not kb.isHidden(), "运行中必须出现「退出」入口"
+    # 进程在跑但没经盒子代理启动 → 明确写「未代理」, 不再把"运行中"误标成已代理
+    assert dlg._state_rows[exe].text() == "○ 运行中 · 未代理"
+    monkeypatch.setattr(win.backend, "cmd_app_proxied", lambda e: True)
+    dlg.refresh_running_state()
+    assert dlg._state_rows[exe].text() == "● 已代理"
 
     killed = {}
     monkeypatch.setattr(win.backend, "cmd_close_app", lambda e: killed.setdefault("exe", e))

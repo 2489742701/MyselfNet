@@ -118,6 +118,7 @@ class Backend:
         self.test_running = False
         self.test_auto = False             # 启动自动测速 (按钮点它 = 排队, 不取消)
         self.test_pending_args = None      # 自动测速期间用户点了 → 结束后接力
+        self._launched: dict = {}          # 软件盒: exe -> 由本程序经代理启动的 pid (会话内)
         self.test_cancel = None            # threading.Event
         self.test_progress = (0.0, "")     # (百分比, 文案)
         self.fetch_running = False
@@ -1372,6 +1373,10 @@ class Backend:
                 self._emit("msg", f"请先点「开始加速」，再启动{kind}")
                 return
             proc = smart_tools.launch_app(app, MIXED_PORT, target)
+            try:
+                self._launched[str(app.get("exe") or "").lower()] = int(getattr(proc, "pid") or 0)
+            except Exception:
+                pass
             argv = [str(a) for a in (getattr(proc, "args", None) or [])]
             fallback = any("--user-data-dir=" in a for a in argv)
             if not app.get("browser"):
@@ -1551,6 +1556,18 @@ class Backend:
             return bool(_proc_running(str(exe)))
         except Exception:
             return False
+
+    def cmd_app_proxied(self, exe: str) -> bool:
+        """该软件是否**经本程序(走代理)启动且仍在跑** —— 与 cmd_app_running 区分开。
+
+        报障: Edge 被用户自己在别处打开时, 盒子不该把它当"已代理"。判据 =
+        本会话内经软件盒/浏览器入口启动过该 exe (记了 pid), 且该程序当前仍在运行;
+        两者缺一都算「未代理」(保守方向: 不确定就不谎报已代理)。
+        """
+        key = str(exe or "").lower()
+        if key not in self._launched:
+            return False
+        return self.cmd_app_running(exe)
 
     def cmd_close_app(self, exe: str) -> None:
         """结束该软件的全部进程 (软件盒的「退出」= 关掉用户刚启动的程序)。"""
