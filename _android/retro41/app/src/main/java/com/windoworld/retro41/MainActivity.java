@@ -2,92 +2,139 @@ package com.windoworld.retro41;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.VpnService;
 import android.os.Bundle;
 import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** M1 摸底: 验证 Android 4.1 上 VpnService 授权与 TUN 建立是否可用。 */
+/**
+ * Retro41 主控台（目标 Android 4.1 / 4.4）。
+ *
+ * 界面仿电脑版 windoworld：顶栏(版本+状态胶囊) / 模式分段(自动|手动) /
+ * 节点卡片列表 / 主操作区(连接 VPN + 自动化测试)。
+ * 运行形态自包含: tun2socks + sing-box + protect 全部由本 App 驱动,
+ * 不需要电脑、不需要任何第三方代理软件。
+ */
 public class MainActivity extends Activity {
 
     private static final int REQ_VPN = 1;
 
-    /** 当前选择(与 VpnTunnel 共用同一份 filesDir/selected.txt)。 */
+    // ---- 调色板(与电脑版一致的浅色系; minSdk16 用代码着色) ----
+    private static final int C_BG = 0xFFF5F6F7;
+    private static final int C_BAR = 0xFF202124;
+    private static final int C_CARD = 0xFFFFFFFF;
+    private static final int C_TEXT = 0xFF202124;
+    private static final int C_SUB = 0xFF5F6368;
+    private static final int C_ACCENT = 0xFF1A73E8;
+    private static final int C_OK = 0xFF188038;
+    private static final int C_OFF = 0xFF9AA0A6;
+    private static final int C_LINE = 0xFFE0E0E0;
+
+    /** 当前选择: "auto"(自动选路) 或 "node-i"(手动第 i 个节点)。 */
     private String selected = "auto";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 标题栏(顶栏)同样带版本号, 与界面内大标题一致, 单一来源=versionName
         setTitle("Retro41 v" + appVersion());
-        android.widget.LinearLayout root = new android.widget.LinearLayout(this);
-        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(C_BG);
 
-        // 版本号放在最显眼位置: 顶部大字号标题, 从包信息读取(与 versionName 单一来源)
-        android.widget.TextView title = new android.widget.TextView(this);
+        // ---------- 顶栏 ----------
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(C_BAR);
+        bar.setPadding(dp(20), dp(14), dp(16), dp(14));
+        TextView title = new TextView(this);
         title.setText("Retro41 v" + appVersion());
-        title.setTextSize(20);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        title.setPadding(24, 32, 24, 8);
-        root.addView(title);
-        android.widget.TextView sub = new android.widget.TextView(this);
-        sub.setText("节点池与自动选路 (目标 Android 4.1 / 4.4)");
-        sub.setPadding(24, 0, 24, 12);
-        root.addView(sub);
+        title.setTextSize(18);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.WHITE);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.gravity = android.view.Gravity.CENTER_VERTICAL;
+        bar.addView(title, tlp);
+        final TextView pill = new TextView(this);
+        pill.setText("未连接");
+        pill.setTextSize(12);
+        pill.setTextColor(Color.WHITE);
+        pill.setPadding(dp(12), dp(5), dp(12), dp(5));
+        pill.setBackgroundDrawable(pillBg(C_OFF));
+        bar.addView(pill);
+        root.addView(bar);
 
-        // 节点列表: 第一项为「自动选路线」(urltest), 其后为池内节点
-        final java.util.List<java.util.HashMap<String, String>> rows = new java.util.ArrayList<>();
-        final android.widget.ListView list = new android.widget.ListView(this);
-        list.setAdapter(new android.widget.SimpleAdapter(
-                this, rows, android.R.layout.simple_list_item_2,
-                new String[]{"title", "desc"}, new int[]{android.R.id.text1, android.R.id.text2}));
-        list.setOnItemClickListener((parent, view, position, id) -> onPick(position));
+        // ---------- 模式分段(自动 / 手动) ----------
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setPadding(dp(16), dp(12), dp(16), 0);
+        final Button bAuto = segBtn("自动选路", true);
+        final Button bManual = segBtn("手动选择", false);
+        bAuto.setOnClickListener(v -> pickMode(true));
+        bManual.setOnClickListener(v -> pickMode(false));
+        seg.addView(bAuto);
+        seg.addView(bManual);
+        root.addView(seg);
+
+        // ---------- 节点卡片列表 ----------
+        final JSONArray nodesRef;
         try {
-            selected = readSelected();
-            for (String s : buildNodeSummaries()) {
-                java.util.HashMap<String, String> m = new java.util.HashMap<>();
-                int bar = s.indexOf('|');
-                m.put("title", s.substring(0, bar));
-                m.put("desc", s.substring(bar + 1));
-                rows.add(m);
-            }
+            JSONObject pool = loadPool();
+            nodesRef = pool.getJSONArray("nodes");
         } catch (Exception e) {
-            android.util.Log.e("retro41", "load nodes failed", e);
+            return;
         }
-        root.addView(list, new android.widget.LinearLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        final ListView list = new ListView(this);
+        final NodeAdapter adapter = new NodeAdapter(nodesRef);
+        list.setAdapter(adapter);
+        list.setDivider(null);
+        list.setOnItemClickListener((parent, view, position, id) -> onPick(position + 1)); // 0=自动行
+        root.addView(list, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        Button btn = new Button(this);
-        btn.setText("连接 VPN");
-        btn.setOnClickListener(v -> {
-            Intent prepare = VpnService.prepare(MainActivity.this);
-            if (prepare != null) {
-                // 系统会弹出「网络连接请求」(钥匙图标) —— 这是第一阶梯成立的前提
-                startActivityForResult(prepare, REQ_VPN);
-            } else {
-                startTunnel();
-            }
-        });
-        Button test = new Button(this);
-        test.setText("测试经代理出网");
-        test.setOnClickListener(v -> testViaProxy());
-        Button auto = new Button(this);
-        auto.setText("自动化测试");
-        auto.setOnClickListener(v -> runAutoTest());
-        android.widget.LinearLayout btns = new android.widget.LinearLayout(this);
-        btns.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        btns.addView(btn);
-        btns.addView(test);
-        btns.addView(auto);
+        // ---------- 主操作区 ----------
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(dp(16), dp(8), dp(16), dp(8));
+        final Button btnConn = new Button(this);
+        btnConn.setText("连接 VPN");
+        btnConn.setTextColor(Color.WHITE);
+        btnConn.setTypeface(Typeface.DEFAULT_BOLD);
+        btnConn.setBackgroundDrawable(pillBg(C_ACCENT));
+        btnConn.setOnClickListener(v -> startOrStop(btnConn));
+        Button btnTest = new Button(this);
+        btnTest.setText("自动化测试");
+        btnTest.setTextColor(C_ACCENT);
+        btnTest.setBackgroundDrawable(outlineBg(C_ACCENT));
+        btnTest.setOnClickListener(v -> runAutoTest());
+        btns.addView(btnConn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        btns.addView(btnTest, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(btns);
-        android.widget.TextView tv = new android.widget.TextView(this);
+
+        final TextView tv = new TextView(this);
         tv.setId(R.id.tv_result);
-        tv.setPadding(12, 24, 12, 12);
+        tv.setText("选择路线后点『连接 VPN』。默认『自动选路』。");
+        tv.setTextSize(13);
+        tv.setTextColor(C_SUB);
+        tv.setPadding(dp(16), dp(4), dp(16), dp(16));
         root.addView(tv);
-        highlightSelected(list, rows);
+
         setContentView(root);
+
+        selected = readSelected();
+        refreshModeButtons(bAuto, bManual);
+        adapter.setSelected(selected);
+        refreshPill(pill, btnConn);
         // 「指令触发」入口: adb shell am broadcast -a com.windoworld.retro41.RUN_TEST
         if (getIntent() != null && getIntent().getBooleanExtra("autotest", false)) {
             runAutoTest();
@@ -95,75 +142,168 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 回前台即重建界面, 刷新状态胶囊/按钮(4.1 上避免半残的局部刷新)
+        if (getIntent() == null || !getIntent().getBooleanExtra("autotest", false)) {
+            recreate();
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        // 广播复用已存在的 Activity 实例时走这里(FLAG_SINGLE_TOP)
+        // 广播复用已存在实例时走这里(SINGLE_TOP+CLEAR_TOP)
         if (intent != null && intent.getBooleanExtra("autotest", false)) {
             setIntent(intent);
             runAutoTest();
         }
     }
 
-    /** 状态码翻译成人话(界面/报告不直接甩数字)。 */
-    private static String describe(int code) {
-        if (code == 200) return "通过 · 页面正常取回 (HTTP 200)";
-        if (code == 204) return "通过 · 连通性探测成功, 服务端按约定返回空内容 (HTTP 204)";
-        if (code >= 200 && code < 300) return "通过 · 成功 (HTTP " + code + ")";
-        if (code >= 300 && code < 400) return "通过 · 跳转跟随 (HTTP " + code + ")";
-        if (code >= 400 && code < 500) return "未通过 · 对端拒绝 (HTTP " + code + ")";
-        if (code >= 500) return "未通过 · 源站错误 (HTTP " + code + ")";
-        return "未通过 · 未知状态 (HTTP " + code + ")";
+    private void refreshPill(TextView pill, Button btn) {
+        boolean running = tunnelRunning();
+        pill.setText(running ? "已连接 · 全局隧道" : "未连接");
+        pill.setBackgroundDrawable(pillBg(running ? C_OK : C_OFF));
+        btn.setText(running ? "断开 VPN" : "连接 VPN");
+        btn.setBackgroundDrawable(pillBg(running ? C_OFF : C_ACCENT));
     }
 
-    /** 单站点探测。urlStr 前缀 "socks://" 时改经本机 SOCKS; "tlsip://" 走 https://IP/(不发SNI+放宽校验)。 */
-    private static String probe(String urlStr) {
-        try {
-            if (urlStr.startsWith("tlsip://")) {
-                String ip = urlStr.substring("tlsip://".length());
-                java.net.URL u = new java.net.URL("https://" + ip + "/");
-                javax.net.ssl.HttpsURLConnection c =
-                        (javax.net.ssl.HttpsURLConnection) u.openConnection();
-                c.setConnectTimeout(12000);
-                c.setReadTimeout(12000);
-                c.setSSLSocketFactory(tls12Factory());
-                c.setHostnameVerifier((h, s) -> true);   // 仅测试: 任何 HTTP 应答都算 TLS 握手完成
-                int code = c.getResponseCode();
-                return describe(code) + " · TLS(无SNI)握手完成";
+    /** 顶栏分段切换: 自动(selected="auto") / 手动(selected=具体 node)。 */
+    private void pickMode(boolean auto) {
+        selected = auto ? "auto" : selected;
+        if (!auto && !selected.startsWith("node-")) selected = "node-0";
+        saveSelected(selected);
+        Toast.makeText(this, auto ? "模式: 自动选路" : "模式: 手动(" + selected + ")",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshModeButtons(Button bAuto, Button bManual) {
+        boolean auto = "auto".equals(selected);
+        bAuto.setTextColor(auto ? Color.WHITE : C_ACCENT);
+        bAuto.setBackgroundDrawable(auto ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
+        bManual.setTextColor(!auto ? Color.WHITE : C_ACCENT);
+        bManual.setBackgroundDrawable(!auto ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
+    }
+
+    /** 列表中第 1..N 项为节点(0 = 自动行)。 */
+    private void onPick(int position) {
+        selected = (position == 0) ? "auto" : ("node-" + (position - 1));
+        saveSelected(selected);
+        Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
+        if (tunnelRunning()) {
+            stopService(new Intent(this, VpnTunnel.class));
+            try {
+                Thread.sleep(700);
+            } catch (InterruptedException ignored) {
             }
-            boolean viaSocks = urlStr.startsWith("socks://");
-            java.net.URL url = new java.net.URL(viaSocks ? urlStr.substring(8) : urlStr);
-            java.net.HttpURLConnection conn;
-            if (viaSocks) {
-                conn = (java.net.HttpURLConnection) url.openConnection(
-                        new java.net.Proxy(java.net.Proxy.Type.SOCKS,
-                                new java.net.InetSocketAddress("127.0.0.1", 10808)));
+            Intent svc = new Intent(this, VpnTunnel.class);
+            svc.putExtra("force", true);
+            startService(svc);
+        }
+        recreate();
+    }
+
+    private void startOrStop(Button btn) {
+        if (tunnelRunning()) {
+            stopService(new Intent(this, VpnTunnel.class));
+            Toast.makeText(this, "已断开", Toast.LENGTH_SHORT).show();
+            recreate();
+            return;
+        }
+        Intent prepare = VpnService.prepare(this);
+        if (prepare != null) {
+            startActivityForResult(prepare, REQ_VPN);
+        } else {
+            startTunnel();
+        }
+        lastBtn = btn;
+    }
+
+    private Button lastBtn;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_VPN) {
+            if (resultCode == RESULT_OK) {
+                startTunnel();
             } else {
-                conn = (java.net.HttpURLConnection) url.openConnection();
+                Toast.makeText(this, "VPN 授权被拒绝", Toast.LENGTH_SHORT).show();
             }
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(12000);
-            if ("https".equals(url.getProtocol())) {
-                ((javax.net.ssl.HttpsURLConnection) conn)
-                        .setSSLSocketFactory(tls12Factory());
-            }
-            int code = conn.getResponseCode();
-            // 真实读取响应体并计量: 大响应/分片问题只能靠"把数据拉回来"暴露
-            long bytesRead = 0;
-            try (java.io.InputStream in = conn.getInputStream()) {
-                byte[] b = new byte[8192];
-                int n;
-                while ((n = in.read(b)) > 0) {
-                    bytesRead += n;
-                    if (bytesRead > 3_000_000) break;
-                }
-            }
-            return describe(code) + " · 收到 " + (bytesRead / 1024) + "KB";
-        } catch (Exception e) {
-            return "失败:" + e.getClass().getSimpleName();
         }
     }
 
-    /** 自动化测试: 多站点端到端; 结果同时落 files/last_test.json 供指令读取。 */
+    private void startTunnel() {
+        android.util.Log.i("retro41", "tunnel start, app version=" + appVersion()
+                + ", selected=" + selected);
+        startService(new Intent(this, VpnTunnel.class));
+        Toast.makeText(this, "隧道服务已启动 (v" + appVersion() + ")",
+                Toast.LENGTH_SHORT).show();
+        recreate();
+    }
+
+    private boolean tunnelRunning() {
+        android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        for (android.app.ActivityManager.RunningServiceInfo s :
+                am.getRunningServices(Integer.MAX_VALUE)) {
+            if (VpnTunnel.class.getName().equals(s.service.getClassName())) return true;
+        }
+        return false;
+    }
+
+    private String readSelected() {
+        try (java.io.FileInputStream in = openFileInput("selected.txt")) {
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            String s = new String(buf, 0, Math.max(n, 0), "UTF-8").trim();
+            return s.isEmpty() ? "auto" : s;
+        } catch (Exception e) {
+            return "auto";
+        }
+    }
+
+    private void saveSelected(String s) {
+        try {
+            java.io.FileOutputStream out = openFileOutput("selected.txt", MODE_PRIVATE);
+            out.write(s.getBytes("UTF-8"));
+            out.close();
+        } catch (Exception e) {
+            android.util.Log.e("retro41", "save selected failed", e);
+        }
+    }
+
+    private JSONObject loadPool() throws Exception {
+        JSONObject root = null;
+        java.io.File f = new java.io.File(getFilesDir(), "nodes.json");
+        if (f.exists()) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                byte[] buf = new byte[(int) f.length()];
+                int n = in.read(buf);
+                root = new JSONObject(new String(buf, 0, Math.max(n, 0), "UTF-8"));
+            } catch (Exception ignored) {
+            }
+        }
+        if (root == null) {
+            try {
+                root = new JSONObject(readAssetText("nodes.resolved.json"));
+            } catch (Exception e) {
+                root = new JSONObject(readAssetText("nodes.json"));
+            }
+        }
+        return root;
+    }
+
+    private String readAssetText(String name) throws Exception {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            byte[] buf = new byte[in.available()];
+            int n = in.read(buf);
+            in.close();
+            return new String(buf, 0, Math.max(n, 0), "UTF-8");
+        }
+    }
+
+    // ================= 自动化测试 =================
+
     private void runAutoTest() {
         new Thread(() -> {
             String text;
@@ -173,17 +313,11 @@ public class MainActivity extends Activity {
                 String[][] cases = {
                         {"example_http", "http://example.com/"},
                         {"google_204", "https://www.google.com/generate_204"},
-                        // 白名单验证: 国内站应直连(不经节点)
                         {"baidu_cn", "https://www.baidu.com/"},
                         {"bing_cn", "https://cn.bing.com/"},
-                        // 对照: 国际版 bing, 区分「CN 站点特有」还是「路径对所有 bing 域生效」
-                        {"bing_intl", "https://www.bing.com/"},
-                        // 对照: 大响应下载(100KB), 判定「分片/大包受损」假设
                         {"big_download", "https://speed.cloudflare.com/__down?bytes=100000"},
-                        // 对照: 同一路径(direct+protect)对不同 CDN IP 的可达性
                         {"raw_ip_baidu", "http://103.235.47.188/"},
                         {"raw_ip_bing", "http://202.89.233.100/"},
-                        // SNI 判别: 直连 IP 的 443(不发 SNI, 放宽域名校验), 任何 HTTP 应答即 TLS 握手完成
                         {"tls_ip_baidu_nosni", "tlsip://103.235.47.188/"},
                         {"tls_ip_bing_nosni", "tlsip://202.89.233.100/"},
                 };
@@ -194,7 +328,7 @@ public class MainActivity extends Activity {
                     long ms = android.os.SystemClock.elapsedRealtime() - t0;
                     if (r.startsWith("通过")) pass++;
                     report.put(c[0], r + " (" + ms + "ms)");
-                    ui.append(c[0]).append(": ").append(r).append(" (").append(ms).append("ms)\n");
+                    ui.append(c[0]).append(": ").append(r).append('\n');
                 }
                 report.put("pass", pass);
                 report.put("total", cases.length);
@@ -213,112 +347,225 @@ public class MainActivity extends Activity {
             }
             final String show = text;
             runOnUiThread(() -> {
-                android.widget.TextView tv = findViewById(R.id.tv_result);
+                TextView tv = findViewById(R.id.tv_result);
                 if (tv != null) tv.setText(show);
             });
         }, "auto-test").start();
     }
 
-    /** 高亮当前选择行(0=自动)。 */
-    private void highlightSelected(android.widget.ListView list,
-                                   java.util.List<java.util.HashMap<String, String>> rows) {
-        int idx = 0;
-        if (!"auto".equals(selected)) {
-            try {
-                idx = Integer.parseInt(selected.substring("node-".length())) + 1;
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        if (idx >= 0 && idx < list.getChildCount()) {
-            list.getChildAt(idx).setBackgroundColor(0xFFDDDDFF);
-        }
+    private static String describe(int code) {
+        if (code == 200) return "通过 · 页面正常取回 (HTTP 200)";
+        if (code == 204) return "通过 · 连通性探测成功, 服务端按约定返回空内容 (HTTP 204)";
+        if (code >= 200 && code < 300) return "通过 · 成功 (HTTP " + code + ")";
+        if (code >= 300 && code < 400) return "通过 · 跳转跟随 (HTTP " + code + ")";
+        if (code >= 400 && code < 500) return "未通过 · 对端拒绝 (HTTP " + code + ")";
+        if (code >= 500) return "未通过 · 源站错误 (HTTP " + code + ")";
+        return "未通过 · 未知状态 (HTTP " + code + ")";
     }
 
-    /** 选中节点: 写 selected.txt; 隧道在跑则重启服务使新配置生效。 */
-    private void onPick(int position) {
-        selected = (position == 0) ? "auto" : ("node-" + (position - 1));
+    /** 单站点探测。前缀: "socks://" 本机 SOCKS; "tlsip://" https://IP/(无SNI)。 */
+    private static String probe(String urlStr) {
         try {
-            java.io.FileOutputStream out =
-                    openFileOutput("selected.txt", MODE_PRIVATE);
-            out.write(selected.getBytes("UTF-8"));
-            out.close();
-        } catch (Exception e) {
-            android.util.Log.e("retro41", "save selected failed", e);
-        }
-        Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
-        if (tunnelRunning()) {
-            // 切换必须强制重建内核: stopService 是异步的, 紧随其后的 startService
-            // 可能被 VpnTunnel 的幂等判断当成重复请求跳过(实测切换不生效)。
-            stopService(new Intent(this, VpnTunnel.class));
-            try {
-                Thread.sleep(700);
-            } catch (InterruptedException ignored) {
+            if (urlStr.startsWith("tlsip://")) {
+                String ip = urlStr.substring("tlsip://".length());
+                java.net.URL u = new java.net.URL("https://" + ip + "/");
+                javax.net.ssl.HttpsURLConnection c =
+                        (javax.net.ssl.HttpsURLConnection) u.openConnection();
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(12000);
+                c.setSSLSocketFactory(tls12Factory());
+                c.setHostnameVerifier((h, s) -> true);
+                return describe(c.getResponseCode()) + " · TLS(无SNI)握手完成";
             }
-            Intent svc = new Intent(this, VpnTunnel.class);
-            svc.putExtra("force", true);
-            startService(svc);
-        }
-        recreate();
-    }
-
-    private boolean tunnelRunning() {
-        android.app.ActivityManager am =
-                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-        for (android.app.ActivityManager.RunningServiceInfo s :
-                am.getRunningServices(Integer.MAX_VALUE)) {
-            if (VpnTunnel.class.getName().equals(s.service.getClassName())) return true;
-        }
-        return false;
-    }
-
-    /** 读选择; 读节点池摘要(名字|描述)。 */
-    private String readSelected() {
-        try (java.io.FileInputStream in = openFileInput("selected.txt")) {
-            byte[] buf = new byte[256];
-            int n = in.read(buf);
-            String s = new String(buf, 0, Math.max(n, 0), "UTF-8").trim();
-            return s.isEmpty() ? "auto" : s;
-        } catch (Exception e) {
-            return "auto";
-        }
-    }
-
-    private java.util.List<String> buildNodeSummaries() throws Exception {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        out.add("自动选路线|sing-box urltest · 每 3 分钟全池探测取最快");
-        java.io.File f = new java.io.File(getFilesDir(), "nodes.json");
-        JSONObject root;
-        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
-            byte[] buf = new byte[(int) f.length()];
-            int n = in.read(buf);
-            root = new JSONObject(new String(buf, 0, Math.max(n, 0), "UTF-8"));
-        } catch (Exception e) {
-            java.io.InputStream in = getAssets().open("nodes.json");
-            byte[] buf = new byte[in.available()];
-            int n = in.read(buf);
-            in.close();
-            root = new JSONObject(new String(buf, 0, Math.max(n, 0), "UTF-8"));
-        }
-        org.json.JSONArray nodes = root.getJSONArray("nodes");
-        for (int i = 0; i < nodes.length(); i++) {
-            JSONObject o = nodes.getJSONObject(i);
-            StringBuilder d = new StringBuilder();
-            d.append(o.optString("type")).append(' ');
-            d.append(o.optString("server")).append(':').append(o.optInt("port"));
-            if (o.has("delay_G") && o.opt("delay_G") != JSONObject.NULL) {
-                d.append(" · G ").append(o.optInt("delay_G")).append("ms");
+            boolean viaSocks = urlStr.startsWith("socks://");
+            java.net.URL url = new java.net.URL(viaSocks ? urlStr.substring(8) : urlStr);
+            java.net.HttpURLConnection conn;
+            if (viaSocks) {
+                conn = (java.net.HttpURLConnection) url.openConnection(
+                        new java.net.Proxy(java.net.Proxy.Type.SOCKS,
+                                new java.net.InetSocketAddress("127.0.0.1", 10808)));
+            } else {
+                conn = (java.net.HttpURLConnection) url.openConnection();
             }
-            String tags = o.optJSONArray("tags") != null ? o.optJSONArray("tags").toString() : "";
-            if (!tags.isEmpty()) d.append(" · ").append(tags);
-            out.add(sanitize(o.optString("name")) + "|" + d);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            if ("https".equals(url.getProtocol())) {
+                ((javax.net.ssl.HttpsURLConnection) conn).setSSLSocketFactory(tls12Factory());
+            }
+            int code = conn.getResponseCode();
+            long bytesRead = 0;
+            try (java.io.InputStream in = conn.getInputStream()) {
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    bytesRead += n;
+                    if (bytesRead > 3_000_000) break;
+                }
+            }
+            return describe(code) + " · 收到 " + (bytesRead / 1024) + "KB";
+        } catch (Exception e) {
+            return "失败:" + e.getClass().getSimpleName();
         }
-        return out;
     }
 
-    /**
-     * 界面文本白名单化: 只留 ASCII 可打印 + 中日韩汉字 + 常用符号。
-     * (节点名常带 emoji/代理对, 会撑爆 uiautomator 的 XML 序列化导致取证 dump 崩溃)
-     */
+    /** 强制 TLSv1.2 的 SSLSocketFactory(Android 4.1 默认不开)。 */
+    private static javax.net.ssl.SSLSocketFactory tls12Factory() {
+        final javax.net.ssl.SSLSocketFactory base =
+                (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
+        return new javax.net.ssl.SSLSocketFactory() {
+            private java.net.Socket wrap(java.net.Socket s) {
+                if (s instanceof javax.net.ssl.SSLSocket) {
+                    ((javax.net.ssl.SSLSocket) s).setEnabledProtocols(new String[]{"TLSv1.2"});
+                }
+                return s;
+            }
+
+            public String[] getDefaultCipherSuites() { return base.getDefaultCipherSuites(); }
+            public String[] getSupportedCipherSuites() { return base.getSupportedCipherSuites(); }
+
+            public java.net.Socket createSocket(String host, int port) throws java.io.IOException {
+                return wrap(base.createSocket(host, port));
+            }
+            public java.net.Socket createSocket(String host, int port,
+                    java.net.InetAddress localHost, int localPort) throws java.io.IOException {
+                return wrap(base.createSocket(host, port, localHost, localPort));
+            }
+            public java.net.Socket createSocket(java.net.InetAddress host, int port)
+                    throws java.io.IOException {
+                return wrap(base.createSocket(host, port));
+            }
+            public java.net.Socket createSocket(java.net.InetAddress address, int port,
+                    java.net.InetAddress localAddress, int localPort) throws java.io.IOException {
+                return wrap(base.createSocket(address, port, localAddress, localPort));
+            }
+            public java.net.Socket createSocket(java.net.Socket s, String host, int port,
+                    boolean autoClose) throws java.io.IOException {
+                return wrap(base.createSocket(s, host, port, autoClose));
+            }
+        };
+    }
+
+    /** 应用版本号(来自 PackageInfo.versionName; 读取失败给出显式占位)。 */
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+
+    // ---------------- 控件自绘 ----------------
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private android.graphics.drawable.GradientDrawable pillBg(int color) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        g.setCornerRadius(dp(8));
+        g.setColor(color);
+        return g;
+    }
+
+    private android.graphics.drawable.GradientDrawable outlineBg(int color) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        g.setCornerRadius(dp(8));
+        g.setStroke(dp(1), color);
+        return g;
+    }
+
+    private Button segBtn(String text, boolean sel) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(13);
+        b.setAllCaps(false);
+        b.setPadding(dp(14), dp(9), dp(14), dp(9));
+        b.setTextColor(sel ? Color.WHITE : C_ACCENT);
+        b.setBackgroundDrawable(sel ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(6), 0, dp(6), 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** 节点列表适配器: 每行一张圆角卡(名称 + 类型/地址/参考延迟), 选中态描边强调色。 */
+    private final class NodeAdapter extends android.widget.BaseAdapter {
+        private final JSONArray arr;
+
+        NodeAdapter(JSONArray a) { this.arr = a; }
+
+        void setSelected(String sel) { this.cur = sel; notifyDataSetChanged(); }
+
+        private String cur = "auto";
+
+        @Override public int getCount() { return arr.length() + 1; }   // 第 0 行=自动行
+
+        @Override public Object getItem(int p) { return null; }
+
+        @Override public long getItemId(int p) { return p; }
+
+        @Override
+        public android.view.View getView(int p, android.view.View convert, android.view.ViewGroup parent) {
+            LinearLayout card = new LinearLayout(parent.getContext());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14), dp(10), dp(14), dp(10));
+            boolean isAuto = (p == 0);
+            boolean chosen = isAuto ? "auto".equals(cur) : cur.equals("node-" + (p - 1));
+            TextView t1 = new TextView(parent.getContext());
+            TextView t2 = new TextView(parent.getContext());
+            String name, sub;
+            if (isAuto) {
+                name = "自动选路";
+                sub = "sing-box urltest · 每 3 分钟全池探测取最快";
+            } else {
+                try {
+                    JSONObject o = arr.getJSONObject(p - 1);
+                    name = sanitize(o.optString("name"));
+                    StringBuilder d = new StringBuilder();
+                    d.append(o.optString("type")).append(' ').append(o.optString("server"))
+                            .append(':').append(o.optInt("port"));
+                    if (o.has("delay_G") && o.opt("delay_G") != JSONObject.NULL) {
+                        d.append(" · G ").append(o.optInt("delay_G")).append("ms");
+                    }
+                    if (o.optJSONArray("tags") != null) {
+                        d.append(" · ").append(o.optJSONArray("tags").toString());
+                    }
+                    sub = d.toString();
+                } catch (Exception e) {
+                    name = "#" + (p - 1);
+                    sub = "-";
+                }
+            }
+            t1.setText((chosen ? "● " : "○ ") + name);
+            t1.setTextSize(14);
+            t1.setTextColor(chosen ? C_ACCENT : C_TEXT);
+            t1.setTypeface(Typeface.DEFAULT_BOLD);
+            t2.setText(sub);
+            t2.setTextSize(11);
+            t2.setTextColor(C_SUB);
+            card.addView(t1);
+            card.addView(t2);
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(dp(10));
+            bg.setColor(C_CARD);
+            if (chosen) bg.setStroke(dp(2), C_ACCENT);
+            card.setBackgroundDrawable(bg);
+            int m = dp(8);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(m, m / 2, m, m / 2);
+            card.setLayoutParams(lp);
+            return card;
+        }
+    }
+
+    /** 界面文本白名单化(emoji/代理对会撑爆 uiautomator 的 XML 序列化)。 */
     private static String sanitize(String s) {
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
@@ -329,101 +576,5 @@ public class MainActivity extends Activity {
             b.append(ok ? c : '?');
         }
         return b.toString();
-    }
-
-    /** 应用版本号(来自 PackageInfo.versionName; 读取失败时给出显式占位, 不静默)。 */
-    private String appVersion() {
-        try {
-            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception e) {
-            return "unknown";
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQ_VPN) {
-            if (resultCode == RESULT_OK) {
-                startTunnel();
-            } else {
-                Toast.makeText(this, "VPN 授权被拒绝", Toast.LENGTH_SHORT).show();
-            }
-        }
-    }
-
-    private void startTunnel() {
-        android.util.Log.i("retro41", "tunnel start, app version=" + appVersion());
-        startService(new Intent(this, VpnTunnel.class));
-        Toast.makeText(this, "隧道服务已启动 (Retro41 v" + appVersion() + ")",
-                Toast.LENGTH_SHORT).show();
-    }
-
-    /** 端到端自检: 直连 example.com / google, 全局 VPN 下 App 自身流量也走
-     *  tun→tun2socks→sing-box→节点; 能拿到 200/204 即证明整条独立链路可用。
-     *  实验项: Android 4.1 默认只用 TLSv1.0, Google/Bing 等已拒收老握手 ——
-     *  这里强制 TLSv1.2 再试, 用来判定「站点被关闭」是否由客户端 TLS 版本引起。 */
-    private void testViaProxy() {
-        new Thread(() -> {
-            String result;
-            try {
-                java.net.URL url = new java.net.URL("https://www.google.com/generate_204");
-                java.net.HttpURLConnection conn =
-                        (java.net.HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                if ("https".equals(url.getProtocol())) {
-                    ((javax.net.ssl.HttpsURLConnection) conn)
-                            .setSSLSocketFactory(tls12Factory());
-                }
-                int code = conn.getResponseCode();
-                result = "HTTP " + code + " (TLS1.2 强制)";
-            } catch (Exception e) {
-                result = "失败: " + e.getClass().getSimpleName() + ": " + e.getMessage();
-            }
-            final String text = result;
-            runOnUiThread(() -> {
-                android.widget.TextView tv = findViewById(R.id.tv_result);
-                if (tv != null) tv.setText(text);
-                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
-            });
-        }, "proxy-test").start();
-    }
-
-    /** 包装默认 SSLSocketFactory, 建连后强制启用 TLSv1.2 (Android 4.1 默认不开)。 */
-    private static javax.net.ssl.SSLSocketFactory tls12Factory() {
-        final javax.net.ssl.SSLSocketFactory base =
-                (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
-        return new javax.net.ssl.SSLSocketFactory() {
-            private java.net.Socket wrap(java.net.Socket s) {
-                if (s instanceof javax.net.ssl.SSLSocket) {
-                    ((javax.net.ssl.SSLSocket) s)
-                            .setEnabledProtocols(new String[]{"TLSv1.2"});
-                }
-                return s;
-            }
-
-            @Override public String[] getDefaultCipherSuites() { return base.getDefaultCipherSuites(); }
-            @Override public String[] getSupportedCipherSuites() { return base.getSupportedCipherSuites(); }
-
-            @Override public java.net.Socket createSocket(String host, int port) throws java.io.IOException {
-                return wrap(base.createSocket(host, port));
-            }
-            @Override public java.net.Socket createSocket(String host, int port,
-                    java.net.InetAddress localHost, int localPort) throws java.io.IOException {
-                return wrap(base.createSocket(host, port, localHost, localPort));
-            }
-            @Override public java.net.Socket createSocket(java.net.InetAddress host, int port)
-                    throws java.io.IOException {
-                return wrap(base.createSocket(host, port));
-            }
-            @Override public java.net.Socket createSocket(java.net.InetAddress address, int port,
-                    java.net.InetAddress localAddress, int localPort) throws java.io.IOException {
-                return wrap(base.createSocket(address, port, localAddress, localPort));
-            }
-            @Override public java.net.Socket createSocket(java.net.Socket s, String host, int port,
-                    boolean autoClose) throws java.io.IOException {
-                return wrap(base.createSocket(s, host, port, autoClose));
-            }
-        };
     }
 }
