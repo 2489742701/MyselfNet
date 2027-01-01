@@ -48,11 +48,20 @@ def resolve(name):
     for s, ips in per.items():
         for ip in set(ips):
             counts[ip] = counts.get(ip, 0) + 1
+    all_ips = set()
+    for ips in per.values():
+        all_ips.update(ips)
     best, votes = None, 0
     for ip, c in counts.items():
         if c > votes:
             best, votes = ip, c
-    return best, votes, per
+    # 多 A 记录(CDN/轮询)时写死单个 IP 反而有害: 直连某个边缘可能不可达,
+    # 而客户端按域名解析能拿到就近/可用地址 => 保留域名。
+    if len(all_ips) > 1:
+        return None, votes, per, "multi-a"
+    if not per[DNS_SERVERS[0]]:
+        return None, 0, per, "no-record"
+    return best, votes, per, "ok"
 
 
 def main():
@@ -64,13 +73,13 @@ def main():
         domain = n.get("host") or ("" if re.match(r"^\d", n.get("server", "")) else n.get("server"))
         m = dict(n)
         if domain:
-            ip, votes, per = resolve(domain)
+            ip, votes, per, reason = resolve(domain)
             if ip and votes >= 2:
                 m["server"] = ip
                 m["host"] = domain
             else:
                 warn.append({"name": n.get("name"), "domain": domain,
-                             "votes": votes, "per_source": per})
+                             "votes": votes, "reason": reason, "per_source": per})
         resolved.append(m)
 
     payload = {
@@ -85,7 +94,8 @@ def main():
         json.dumps({"warn": warn, "total": len(resolved)}, ensure_ascii=False, indent=1))
     print("resolved %d nodes, warn %d" % (len(resolved), len(warn)))
     for w in warn[:10]:
-        print("WARN", w["name"], w["domain"], "votes", w["votes"], w["per_source"])
+        print("WARN", w["name"], w["domain"], "reason", w.get("reason"),
+              "votes", w["votes"], w["per_source"])
 
 
 if __name__ == "__main__":
