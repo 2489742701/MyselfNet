@@ -150,6 +150,19 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         selected = readSelected();
+        // 换过节点池后旧选择可能越界(会导致内核配置生成异常) — 校验后回退自动
+        if (selected.startsWith("node-")) {
+            try {
+                int idx = Integer.parseInt(selected.substring(5));
+                if (idx < 0 || idx >= nodesRef.length()) {
+                    selected = "auto";
+                    saveSelected(selected);
+                }
+            } catch (NumberFormatException e) {
+                selected = "auto";
+                saveSelected(selected);
+            }
+        }
         refreshModeButtons(bAuto, bManual);
         nodeAdapter.setSelected(selected);
         refreshPill(pill, btnConn);
