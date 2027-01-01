@@ -1,0 +1,104 @@
+name: build-android-retro41
+
+# Retro41 (Android 4.1/4.4 全局 VPN PoC) 的云端构建:
+#   sing-box v1.12.14(android, Go1.23.4+NDK r21d) + tun2socks(仓库内 assets) -> APK
+# 触发: 推 android-retro41 分支自动跑; 也可手动 workflow_dispatch 指定 tag。
+
+on:
+  push:
+    branches: [android-retro41]
+    paths:
+      - '_android/retro41/**'
+      - '.github/workflows/build-android-retro41.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'release tag 后缀(默认 run 号)'
+        required: false
+        default: ''
+
+env:
+  SING_BOX_TAG: v1.12.14
+  GO_VERSION: '1.23.4'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            _android/retro41
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK (platform-27, build-tools 27.0.3, ndk r21d)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq unzip zip curl python3
+          mkdir -p "$HOME/android-sdk/cmdline-tools"
+          curl -sL -o cmdl.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q cmdl.zip -d "$HOME/android-sdk/cmdline-tools/"
+          mkdir -p "$HOME/android-sdk/cmdline-tools/latest"
+          mv "$HOME/android-sdk/cmdline-tools/cmdline-tools/"* "$HOME/android-sdk/cmdline-tools/latest/" 2>/dev/null || true
+          yes | "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1
+          "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-27" "build-tools;27.0.3" \
+            "ndk;r21d" >/dev/null 2>&1
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Go ${{ env.GO_VERSION }}
+        run: |
+          curl -sL -o go.tgz https://go.dev/dl/go${{ env.GO_VERSION }}.linux-amd64.tar.gz
+          tar -C /usr/local -xzf go.tgz
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+
+      - name: Build sing-box ${{ env.SING_BOX_TAG }} (android x86 + armv7)
+        env:
+          GOPROXY: https://goproxy.cn,direct
+          CGO_ENABLED: '1'
+        run: |
+          set -e
+          export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
+          export CCX86="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/i686-linux-android16-clang"
+          export CCARM="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi16-clang"
+          curl -sL -o sb.tgz "https://ghproxy.net/https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz"
+          mkdir -p sb && tar xzf sb.tgz -C sb --strip-components=1
+          cd sb
+          mkdir -p ../out
+          GOOS=android GOARCH=386  CGO_ENABLED=1 CC="$CCX86" \
+            go build -trimpath -ldflags "-extld=$CCX86" -o ../out/singbox_x86 ./cmd/sing-box
+          GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC="$CCARM" \
+            go build -trimpath -ldflags "-extld=$CCARM" -o ../out/singbox_armv7 ./cmd/sing-box
+          cd ..
+          cp out/singbox_x86   _android/retro41/app/src/main/assets/singbox_x86
+          cp out/singbox_armv7 _android/retro41/app/src/main/assets/singbox_armv7
+
+      - name: Patch local.properties + assembleDebug
+        run: |
+          cd _android/retro41
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          # gradle wrapper 下载源在国内慢, 直接装 gradle 8.14.3 用系统命令
+          curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+          unzip -q /tmp/gradle.zip -d /opt/
+          export PATH="/opt/gradle-8.14.3/bin:$PATH"
+          gradle :app:assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro41-apk
+          path: _android/retro41/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Release
+        if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/android-retro41') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: retro41-${{ inputs.tag || github.run_number }}
+          name: "Retro41 v0.2 (${{ github.run_number }}) [android-x86/armv7]"
+          prerelease: true
+          make_latest: false
+          files: _android/retro41/app/build/outputs/apk/debug/app-debug.apk

@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -79,8 +80,23 @@ public class VpnTunnel extends VpnService {
             chmod(sbox);
             chmod(t2s);
 
-            String nodeJson = readAsset("node.json");
-            JSONObject node = new JSONObject(nodeJson);
+            // 节点池资产: 首次运行时释放到 filesDir, 之后以文件版为准(便于替换升级)
+            File nodesFile = new File(dir, "nodes.json");
+            if (!nodesFile.exists()) {
+                copyAsset("nodes.json", nodesFile);
+            }
+            JSONArray nodes;
+            try {
+                nodes = new JSONObject(readTextFile(nodesFile)).getJSONArray("nodes");
+            } catch (Exception e) {
+                Log.e(TAG, "nodes.json unreadable, fallback to single node.json", e);
+                JSONArray a = new JSONArray();
+                a.put(new JSONObject(readAsset("node.json")));
+                nodes = a;
+            }
+            String selected = readSelected(new File(dir, "selected.txt"));  // "auto" | "node-i"
+            Log.i(TAG, "nodes=" + nodes.length() + " selected=" + selected);
+
             File cfgFile = new File(dir, "sb_config.json");
             // Android 4.x 原生的 VPN 自环防护 = VpnService.protect(int)。
             // sing-box 的 protect_path 机制: 内核每次拨号前把待连接 fd 用
@@ -92,7 +108,7 @@ public class VpnTunnel extends VpnService {
                 Thread.sleep(400);      // 等 protect server 完成 bind/listen
             } catch (InterruptedException ignored) {
             }
-            writeText(cfgFile, buildSbConfig(node));
+            writeText(cfgFile, buildSbConfig(nodes, selected));
 
             // 1) 先起内核 (出站直连节点服务器, 不经 tun; 日志落盘便于诊断)
             ProcessBuilder pb = new ProcessBuilder(
@@ -318,7 +334,7 @@ public class VpnTunnel extends VpnService {
     private boolean waitSocksReady() {
         final boolean[] ok = {false};
         Thread t = new Thread(() -> {
-            for (int i = 0; i < 40 && !ok[0]; i++) {
+            for (int i = 0; i < 80 && !ok[0]; i++) {   // 93 节点池 + urltest 初始化较慢, 放宽到 ~20s
                 try (java.net.Socket s = new java.net.Socket()) {
                     s.connect(new java.net.InetSocketAddress("127.0.0.1", 10808), 200);
                     ok[0] = true;
@@ -338,46 +354,109 @@ public class VpnTunnel extends VpnService {
         return ok[0];
     }
 
-    /** sing-box 配置: socks 入站 + 节点出站(anytls) + 自动检测出口网卡防自环。 */
-    private String buildSbConfig(JSONObject node) throws Exception {
-        String type = node.optString("type", "anytls");
+    /**
+     * sing-box 配置: socks 入站(嗅探域名) + 节点池出站 + urltest 自动选路 +
+     * DoH 解析。selected = "auto"(urltest 最快) 或 "node-i"(手动指定)。
+     * 知识在数据: 节点清单来自 nodes.json, 代码只做通用字段拼接。
+     */
+    private String buildSbConfig(JSONArray nodes, String selected) throws Exception {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"log\": {\"level\": \"debug\", \"timestamp\": true},\n");
-        // DNS 污染对策(全局根因): 系统解析被投毒 → SOCKS 请求携带假 IP;
-        // sniff 从 TLS ClientHello/HTTP Host 里嗅出真实域名并覆盖目标地址,
-        // 再由 domain_resolver(DoH) 经隧道内可信上游解析真 IP。
+        // DNS 污染对策: 系统解析被投毒 → SOCKS 请求携带假 IP; sniff 从
+        // TLS ClientHello/HTTP Host 嗅出真实域名覆盖目标, 再由 DoH 解析真 IP。
         sb.append("  \"inbounds\": [{\"type\":\"socks\",\"listen\":\"127.0.0.1\",\"listen_port\":10808,")
-          .append("\"sniff\":true,\"sniff_override_destination\":true}],\n");
-        sb.append("  \"outbounds\": [{\n");
-        // 防自环: 出站 fd 先经 protect_path 交给 App 调 VpnService.protect()。
-        sb.append("    \"tag\": \"proxy\",\n");
-        sb.append("    \"protect_path\": \"")
-          .append(new File(getFilesDir(), "protect.sock").getAbsolutePath()).append("\",\n");
-        sb.append("    \"domain_resolver\": {\"server\": \"rdns\"},\n");
-        sb.append("    \"type\": \"").append(type).append("\",\n");
-        sb.append("    \"server\": \"").append(node.optString("server")).append("\",\n");
-        sb.append("    \"server_port\": ").append(node.optInt("port")).append(",\n");
-        if ("anytls".equals(type)) {
-            sb.append("    \"password\": \"").append(node.optString("password")).append("\",\n");
-        } else {
-            sb.append("    \"uuid\": \"").append(node.optString("uuid")).append("\",\n");
+          .append("\"sniff\":true,\"sniff_override_destination\":true,\"sniff_timeout\":\"1500ms\"}],\n");
+        sb.append("  \"outbounds\": [\n");
+        java.util.List<String> tags = new java.util.ArrayList<>();
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.getJSONObject(i);
+            String tag = "node-" + i;
+            tags.add(tag);
+            if (i > 0) sb.append(",\n");
+            sb.append("    {\"tag\":\"").append(tag).append("\",");
+            // 防自环: 出站 fd 先经 protect_path 交给 App 调 VpnService.protect()。
+            sb.append("\"protect_path\":\"")
+              .append(new File(getFilesDir(), "protect.sock").getAbsolutePath()).append("\",");
+            sb.append("\"domain_resolver\":{\"server\":\"rdns\"},");
+            appendNodeFields(sb, n);
+            sb.append("}");
         }
-        sb.append("    \"tls\": {\"enabled\": true, \"server_name\": \"")
-          .append(node.optString("sni", node.optString("server"))).append("\", \"insecure\": true}\n");
-        sb.append("  }],\n");
-        // DoH 上游: 用 IP 直指(避免二次解析), 经 proxy 出站(受 protect 保护)访问。
+        // urltest 仅在「自动选路」模式下构建: 手动模式不引入后台全池探测负载,
+        // 避免 urltest 周期性重探测挤占内核资源/带宽拖慢正常转发。
+        boolean autoMode = "auto".equals(selected);
+        if (autoMode) {
+            sb.append(",\n    {\"type\":\"urltest\",\"tag\":\"auto\",\"url\":\"https://www.gstatic.com/generate_204\",")
+              .append("\"interval\":\"3m\",\"idle_timeout\":\"5m\",\"outbounds\":[");
+            for (int i = 0; i < tags.size(); i++) {
+                if (i > 0) sb.append(",");
+                sb.append("\"").append(tags.get(i)).append("\"");
+            }
+            sb.append("]}");
+        }
+        sb.append("\n  ],\n");
+        // DoH 上游: IP 直指(免二次解析), 经 auto(urltest 最优节点)出站, 受各节点 protect 保护。
         sb.append("  \"dns\": {\n");
+        String fin = ("auto".equals(selected)) ? "auto" : selected;
+        if (!fin.startsWith("node-") && !"auto".equals(fin)) fin = "auto";
+        // DoH 与数据面走同一出口(自动=auto, 手动=node-i): 避免 urltest 未就绪时
+        // 解析通道悬空导致 sniff 出的域名无法解析 → TLS 超时。
         sb.append("    \"servers\": [{\"type\":\"https\",\"tag\":\"rdns\",")
-          .append("\"server\":\"8.8.8.8\",\"path\":\"/dns-query\",\"detour\":\"proxy\",")
-          .append("\"tls\":{\"enabled\":true,\"server_name\":\"dns.google\"}}],\n");
+          .append("\"server\":\"1.1.1.1\",\"path\":\"/dns-query\",\"detour\":\"").append(fin).append("\",")
+          .append("\"tls\":{\"enabled\":true,\"server_name\":\"cloudflare-dns.com\"}}],\n");
         sb.append("    \"rules\": [], \"final\": \"rdns\"\n");
         sb.append("  },\n");
-        // JB 上 ip rule 里没有 per-UID fwmark 规则, sing-tun 的 auto_detect_interface
-        // 必然检测失败; 防自环完全交给上面的 protect_path。route 留空即可。
-        sb.append("  \"route\": {}\n");
+        // JB 上 ip rule 无 per-UID fwmark 规则, auto_detect_interface 必然失败;
+        // 防自环完全交给 protect_path。final 决定默认出站(auto=自动选路 / node-i=手动)。
+        sb.append("  \"route\": {\"final\": \"").append(fin).append("\"}\n");
         sb.append("}\n");
         return sb.toString();
+    }
+
+    /** 按类型把节点 JSON 拼成 sing-box 出站字段(通用 walker, 不按游戏域硬编码)。 */
+    private void appendNodeFields(StringBuilder sb, JSONObject n) throws Exception {
+        String type = n.optString("type", "");
+        if ("socks5".equals(type)) type = "socks";   // sing-box 出站类型名为 socks
+        sb.append("\"type\":\"").append(type).append("\",");
+        sb.append("\"server\":\"").append(n.optString("server")).append("\",");
+        sb.append("\"server_port\":").append(n.optInt("port")).append(",");
+        if (n.has("uuid")) {
+            sb.append("\"uuid\":\"").append(n.optString("uuid")).append("\",");
+        }
+        if (n.has("password") && !n.optString("password").isEmpty()) {
+            sb.append("\"password\":\"").append(n.optString("password")).append("\",");
+        }
+        if (n.has("username") && !n.optString("username").isEmpty()) {
+            sb.append("\"username\":\"").append(n.optString("username")).append("\",");
+        }
+        if ("socks".equals(type) || "socks5".equals(type)) {
+            sb.append("\"version\":\"5\",");
+        }
+        if (n.has("tls") && n.optBoolean("tls", false)) {
+            sb.append("\"tls\":{\"enabled\":true,\"server_name\":\"")
+              .append(n.optString("sni", n.optString("server"))).append("\",\"insecure\":true}");
+        } else {
+            sb.setLength(sb.length() - 1);   // 去掉多余逗号
+        }
+    }
+
+    /** filesDir 文本读取(节点池文件版优先)。 */
+    private static String readTextFile(File f) throws Exception {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[(int) f.length()];
+            int n = in.read(buf);
+            return new String(buf, 0, Math.max(n, 0), "UTF-8");
+        }
+    }
+
+    /** 读取手动选择: "auto" 或 "node-i"; 缺失/非法一律 "auto"。 */
+    private static String readSelected(File f) {
+        try {
+            String s = readTextFile(f).trim();
+            return s.isEmpty() ? "auto" : s;
+        } catch (Exception e) {
+            return "auto";
+        }
     }
 
     private void stopAll() {

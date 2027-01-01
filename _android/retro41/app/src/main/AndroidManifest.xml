@@ -17,5 +17,13 @@
                 <action android:name="android.net.VpnService"/>
             </intent-filter>
         </service>
+        <!-- 自动化测试指令入口: am broadcast -a com.windoworld.retro41.RUN_TEST -->
+        <receiver
+            android:name=".AutoTestReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.windoworld.retro41.RUN_TEST"/>
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

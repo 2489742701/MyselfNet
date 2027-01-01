@@ -1,0 +1,1126 @@
+{
+ "version": 1,
+ "nodes": [
+  {
+   "name": "alvin9999.com节点 [uri4990]",
+   "type": "anytls",
+   "server": "ip5.934618.xyz",
+   "port": 55001,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1210,
+   "delay_H": 2419,
+   "password": "dongtaiwang.com",
+   "sni": "ip5.934618.xyz",
+   "tls": true
+  },
+  {
+   "name": "❓未知丨yoyapai.com (4)",
+   "type": "vless",
+   "server": "es1.efv.me",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1518,
+   "delay_H": 4133,
+   "uuid": "a44e64bc-72fb-41e6-97ac-54ab1b97d7b9",
+   "sni": "es1.efv.me",
+   "tls": true
+  },
+  {
+   "name": "捷克(mibei77.com 米贝节点分享)",
+   "type": "vless",
+   "server": "46.28.70.173",
+   "port": 443,
+   "tags": [
+    "G"
+   ],
+   "delay_G": 3213,
+   "delay_H": null,
+   "uuid": "2a32bb23-ba3c-4c61-a6ae-0a13bea2e347",
+   "sni": "www.ubuntu.com",
+   "tls": true
+  },
+  {
+   "name": "🇺🇸US_72|2.4MB/s|K001-260618 [e570d33fa903]",
+   "type": "socks5",
+   "server": "23.230.200.136",
+   "port": 62000,
+   "tags": [
+    "G"
+   ],
+   "delay_G": 4729,
+   "delay_H": null,
+   "username": "tta09q3b",
+   "password": "uqywawrz",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2414|9.4MB/s|Z001-260618 [d04217df3fcc]",
+   "type": "http",
+   "server": "138.199.35.200",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1039,
+   "delay_H": 3075,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_165|10.2MB/s|R002-260618 [3292f45e48e5]",
+   "type": "http",
+   "server": "138.199.35.197",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1043,
+   "delay_H": 2543,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2430|4.0MB/s|Z001-260618 [30cfa90fb438]",
+   "type": "http",
+   "server": "138.199.35.196",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1056,
+   "delay_H": 1720,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2405|9.1MB/s|Z001-260618 [4c0b22ce15de]",
+   "type": "http",
+   "server": "138.199.35.202",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1059,
+   "delay_H": 2014,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2149|3.8MB/s|R002-260618 [430dc52727da]",
+   "type": "http",
+   "server": "138.199.35.198",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1063,
+   "delay_H": 3060,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2407|8.2MB/s|Z001-260618 [1483c623e93d]",
+   "type": "http",
+   "server": "138.199.35.204",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1071,
+   "delay_H": 1150,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2408|8.9MB/s|Z001-260618 [8836c8de67d2]",
+   "type": "http",
+   "server": "138.199.35.211",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1077,
+   "delay_H": 1315,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2440|2.6MB/s|Z001-260618 [7960b7d8270d]",
+   "type": "http",
+   "server": "138.199.35.204",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1091,
+   "delay_H": 1943,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2404|7.6MB/s|Z001-260618 [ce584984e94b]",
+   "type": "http",
+   "server": "138.199.35.208",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1093,
+   "delay_H": 1682,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2412|3.4MB/s|Z001-260618 [1549ae772978]",
+   "type": "http",
+   "server": "138.199.35.211",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1132,
+   "delay_H": 1136,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2443|8.4MB/s|Z001-260618 [993eae8a3565]",
+   "type": "http",
+   "server": "138.199.35.208",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1145,
+   "delay_H": 2876,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2441|8.5MB/s|Z001-260618 [438ebe9e0acb]",
+   "type": "http",
+   "server": "138.199.35.210",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1216,
+   "delay_H": 1097,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2398|7.4MB/s|R002-260618 [1ab120032e97]",
+   "type": "http",
+   "server": "138.199.35.197",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1272,
+   "delay_H": 1797,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_138|9.3MB/s|R002-260618 [e50d3013ea8a]",
+   "type": "http",
+   "server": "138.199.35.212",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1322,
+   "delay_H": 4157,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1766|7.2MB/s|R002-260618 [1ac4d958cac3]",
+   "type": "http",
+   "server": "138.199.35.199",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1337,
+   "delay_H": 1741,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2428|6.2MB/s|Z001-260618 [3d59a7251372]",
+   "type": "http",
+   "server": "138.199.35.201",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1339,
+   "delay_H": 2537,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2420|8.1MB/s|Z001-260618 [ead5870b77b1]",
+   "type": "http",
+   "server": "138.199.35.209",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1357,
+   "delay_H": 1114,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2527|544KB/s|K001-260618 [152a16eef107]",
+   "type": "http",
+   "server": "167.88.60.242",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1359,
+   "delay_H": 2407,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2416|4.7MB/s|Z001-260618 [f6f2a6274505]",
+   "type": "http",
+   "server": "138.199.35.209",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1370,
+   "delay_H": 2241,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2400|7.6MB/s|R002-260618 [46f138140335]",
+   "type": "http",
+   "server": "138.199.35.198",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1373,
+   "delay_H": 1943,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2403|8.2MB/s|Z001-260618 [cce2992a4532]",
+   "type": "http",
+   "server": "138.199.35.201",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1400,
+   "delay_H": 3200,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2442|8.7MB/s|Z001-260618 [2c43c19aaf35]",
+   "type": "http",
+   "server": "138.199.35.213",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1430,
+   "delay_H": 3654,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_188|6.5MB/s|R002-260618 [2de002ba6865]",
+   "type": "http",
+   "server": "138.199.35.217",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1527,
+   "delay_H": 2666,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1370|6.7MB/s|P002-260618 [74cc55d252c8]",
+   "type": "http",
+   "server": "138.199.35.216",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1540,
+   "delay_H": 3042,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2148|7.5MB/s|R002-260618 [c3dbb088df2e]",
+   "type": "http",
+   "server": "138.199.35.209",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1566,
+   "delay_H": 3704,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2432|8.7MB/s|Z001-260618 [29360eefd183]",
+   "type": "http",
+   "server": "138.199.35.213",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1572,
+   "delay_H": 3588,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_134|6.2MB/s|R002-260618 [39054f90cbcc]",
+   "type": "http",
+   "server": "138.199.35.202",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1596,
+   "delay_H": 3910,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2376|899KB/s|K001-260618 [3b14eaa4630a]",
+   "type": "http",
+   "server": "3.224.225.34",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1597,
+   "delay_H": 4572,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2436|8.3MB/s|Z001-260618 [942c3da68a72]",
+   "type": "http",
+   "server": "138.199.35.220",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1615,
+   "delay_H": 3109,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2423|9.0MB/s|Z001-260618 [f8d5c08f0046]",
+   "type": "http",
+   "server": "138.199.35.214",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1619,
+   "delay_H": 2126,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2012|3.8MB/s|R002-260618 [4ac5d05f7655]",
+   "type": "http",
+   "server": "138.199.35.220",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1685,
+   "delay_H": 1373,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2345|5.5MB/s [d4a1bf05a3c6]",
+   "type": "http",
+   "server": "138.199.35.200",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1704,
+   "delay_H": 2891,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_150|5.8MB/s|R002-260618 [54beab705838]",
+   "type": "http",
+   "server": "138.199.35.216",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1790,
+   "delay_H": 1886,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2150|6.2MB/s|R002-260618 [b7b2d2d4c08c]",
+   "type": "http",
+   "server": "138.199.35.218",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1910,
+   "delay_H": 2378,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2399|7.5MB/s|R002-260618 [e0f37ee6b8b8]",
+   "type": "http",
+   "server": "138.199.35.205",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1915,
+   "delay_H": 2016,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_139|6.3MB/s|R002-260618 [2031b741041b]",
+   "type": "http",
+   "server": "138.199.35.206",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1922,
+   "delay_H": 2408,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2422|8.4MB/s|Z001-260618 [51bfbe85d4bd]",
+   "type": "http",
+   "server": "138.199.35.199",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1937,
+   "delay_H": 1977,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_36|7.5MB/s|R002-260618 [28f82e61f675]",
+   "type": "http",
+   "server": "138.199.35.206",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1958,
+   "delay_H": 3856,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_156|8.6MB/s|R002-260618 [6e8a0676eb8f]",
+   "type": "http",
+   "server": "138.199.35.207",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 1992,
+   "delay_H": 2760,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2426|6.5MB/s|Z001-260618 [3ab61f94ee5a]",
+   "type": "http",
+   "server": "138.199.35.195",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2038,
+   "delay_H": 2646,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1993|533KB/s|R002-260618 [03d2978930c1]",
+   "type": "http",
+   "server": "149.102.227.91",
+   "port": 9443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2081,
+   "delay_H": 2435,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2437|8.8MB/s|Z001-260618 [d2f2aa048590]",
+   "type": "http",
+   "server": "138.199.35.208",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2135,
+   "delay_H": 1302,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2512|6.2MB/s|K001-260618 [17047bb579d9]",
+   "type": "http",
+   "server": "172.64.68.89",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2153,
+   "delay_H": 2333,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2424|6.7MB/s|Z001-260618 [b05fcca92982]",
+   "type": "http",
+   "server": "138.199.35.214",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2184,
+   "delay_H": 2590,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1768|814KB/s|R002-260618 [f485c49773a6]",
+   "type": "http",
+   "server": "162.243.146.243",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2199,
+   "delay_H": 2856,
+   "password": "e4b72b531a2d10900519",
+   "username": "testuser1",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2438|7.6MB/s|Z001-260618 [cb0d28107655]",
+   "type": "http",
+   "server": "138.199.35.210",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2215,
+   "delay_H": 1373,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_162|7.6MB/s|R002-260618 [57beb1e2a7df]",
+   "type": "http",
+   "server": "138.199.35.198",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2241,
+   "delay_H": 2126,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_205|8.7MB/s|R002-260618 [1022c1ec0de5]",
+   "type": "http",
+   "server": "138.199.35.201",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2285,
+   "delay_H": 2284,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_195|7.7MB/s|R002-260618 [bb440755d999]",
+   "type": "http",
+   "server": "138.199.35.215",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2305,
+   "delay_H": 1982,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2409|9.0MB/s|Z001-260618 [5345a03e49c5]",
+   "type": "http",
+   "server": "138.199.35.197",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2314,
+   "delay_H": 2618,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_212|5.7MB/s|R002-260618 [712a67040d3e]",
+   "type": "http",
+   "server": "138.199.35.206",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2315,
+   "delay_H": 4851,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2413|5.1MB/s|Z001-260618 [787b87b5b46f]",
+   "type": "http",
+   "server": "138.199.35.217",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2325,
+   "delay_H": 2943,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_35|8.4MB/s|R002-260618 [64978f0d8d4f]",
+   "type": "http",
+   "server": "138.199.35.195",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2340,
+   "delay_H": 2021,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2411|8.3MB/s|Z001-260618 [a5c158df794d]",
+   "type": "http",
+   "server": "138.199.35.203",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2361,
+   "delay_H": 1131,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_96|7.1MB/s|K001-260618 [002f760ee26f]",
+   "type": "http",
+   "server": "172.64.69.89",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2391,
+   "delay_H": 1947,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_146|5.2MB/s|R002-260618 [5385a051842e]",
+   "type": "http",
+   "server": "138.199.35.216",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2402,
+   "delay_H": 1425,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2419|6.2MB/s|Z001-260618 [cbcdd2d4d131]",
+   "type": "http",
+   "server": "138.199.35.202",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2410,
+   "delay_H": 1133,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1767|1.4MB/s|R002-260618 [52d5ec4afb4c]",
+   "type": "http",
+   "server": "23.133.176.14",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2458,
+   "delay_H": 2915,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_137|8.4MB/s|R002-260618 [e9d3f0ff1971]",
+   "type": "http",
+   "server": "138.199.35.205",
+   "port": 9002,
+   "tags": [
+    "G"
+   ],
+   "delay_G": 2484,
+   "delay_H": null,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_201|9.1MB/s|R002-260618 [81fd24a10fa2]",
+   "type": "http",
+   "server": "138.199.35.211",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2583,
+   "delay_H": 1383,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2431|7.1MB/s|Z001-260618 [4da541c0a208]",
+   "type": "http",
+   "server": "138.199.35.196",
+   "port": 9002,
+   "tags": [
+    "G"
+   ],
+   "delay_G": 2622,
+   "delay_H": null,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_135|8.0MB/s|R002-260618 [8adea5513ae3]",
+   "type": "http",
+   "server": "138.199.35.207",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2725,
+   "delay_H": 2014,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_39|5.9MB/s|R002-260618 [7f896f6e4192]",
+   "type": "http",
+   "server": "138.199.35.220",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2786,
+   "delay_H": 1827,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_141|8.1MB/s|K001-260618 [b2de528b4ce5]",
+   "type": "http",
+   "server": "172.64.68.89",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2872,
+   "delay_H": 1361,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_133|710KB/s|R002-260618 [20a2f321a91a]",
+   "type": "http",
+   "server": "38.95.111.226",
+   "port": 9443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 2881,
+   "delay_H": 3001,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1716|8.4MB/s|K001-260618 [3308daa59e5e]",
+   "type": "http",
+   "server": "138.199.35.217",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3022,
+   "delay_H": 3055,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2439|4.1MB/s|Z001-260618 [2b7e59ddc74e]",
+   "type": "http",
+   "server": "138.199.35.215",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3032,
+   "delay_H": 1511,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_1489|595KB/s|R002-260618 [13dede6e3b21]",
+   "type": "http",
+   "server": "149.22.88.65",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3052,
+   "delay_H": 4224,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2013|6.6MB/s|R002-260618 [b61cb38d407a]",
+   "type": "http",
+   "server": "138.199.35.214",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3156,
+   "delay_H": 2312,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2417|7.7MB/s|Z001-260618 [392f94e4e674]",
+   "type": "http",
+   "server": "138.199.35.215",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3424,
+   "delay_H": 1820,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2375|1.1MB/s|K001-260618 [e59cfdc23554]",
+   "type": "http",
+   "server": "64.98.50.100",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3528,
+   "delay_H": 2366,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_147|5.2MB/s|R002-260618 [1c19c597dcef]",
+   "type": "http",
+   "server": "138.199.35.196",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3783,
+   "delay_H": 1515,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2445|8.2MB/s|Z001-260618 [4f658b67b1a5]",
+   "type": "http",
+   "server": "138.199.35.199",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3922,
+   "delay_H": 3399,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2415|9.5MB/s|Z001-260618 [9e7087a1c88e]",
+   "type": "http",
+   "server": "138.199.35.207",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 3958,
+   "delay_H": 2387,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2418|9.4MB/s|Z001-260618 [5cc7fbd844f5]",
+   "type": "http",
+   "server": "138.199.35.212",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 4072,
+   "delay_H": 1820,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2374|8.6MB/s|K001-260618 [163cbd6d38fa]",
+   "type": "http",
+   "server": "138.199.35.210",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 4530,
+   "delay_H": 3407,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_43|7.8MB/s|R002-260618 [e1bb5449153f]",
+   "type": "http",
+   "server": "138.199.35.195",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 4582,
+   "delay_H": 2537,
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2433|7.2MB/s|Z001-260618 [f5c4430d270d]",
+   "type": "http",
+   "server": "138.199.35.218",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 4616,
+   "delay_H": 2206,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2410|8.0MB/s|Z001-260618 [3b83a31c3e93]",
+   "type": "http",
+   "server": "138.199.35.205",
+   "port": 9002,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 4832,
+   "delay_H": 2168,
+   "password": "None",
+   "tls": false
+  },
+  {
+   "name": "🇺🇸US_2401|1.6MB/s|R002-260618 [4d2563e6778f]",
+   "type": "http",
+   "server": "23.133.176.14",
+   "port": 443,
+   "tags": [
+    "H",
+    "G"
+   ],
+   "delay_G": 4984,
+   "delay_H": 2603,
+   "tls": false
+  }
+ ]
+}

@@ -50,3 +50,7 @@ _bt*/
 _tools/
 
 build-ci*/
+
+# Android 工具链/源码树体积巨大(ndk/go/xsrc 源码), 只留 retro41 工程与取证小工具
+/_android/tools/
+/_android/ci_artifacts/

@@ -7,10 +7,15 @@ import android.os.Bundle;
 import android.widget.Button;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 /** M1 摸底: 验证 Android 4.1 上 VpnService 授权与 TUN 建立是否可用。 */
 public class MainActivity extends Activity {
 
     private static final int REQ_VPN = 1;
+
+    /** 当前选择(与 VpnTunnel 共用同一份 filesDir/selected.txt)。 */
+    private String selected = "auto";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -25,8 +30,34 @@ public class MainActivity extends Activity {
         title.setText("Retro41 v" + appVersion());
         title.setTextSize(20);
         title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        title.setPadding(24, 32, 24, 16);
+        title.setPadding(24, 32, 24, 8);
         root.addView(title);
+        android.widget.TextView sub = new android.widget.TextView(this);
+        sub.setText("节点池与自动选路 (目标 Android 4.1 / 4.4)");
+        sub.setPadding(24, 0, 24, 12);
+        root.addView(sub);
+
+        // 节点列表: 第一项为「自动选路线」(urltest), 其后为池内节点
+        final java.util.List<java.util.HashMap<String, String>> rows = new java.util.ArrayList<>();
+        final android.widget.ListView list = new android.widget.ListView(this);
+        list.setAdapter(new android.widget.SimpleAdapter(
+                this, rows, android.R.layout.simple_list_item_2,
+                new String[]{"title", "desc"}, new int[]{android.R.id.text1, android.R.id.text2}));
+        list.setOnItemClickListener((parent, view, position, id) -> onPick(position));
+        try {
+            selected = readSelected();
+            for (String s : buildNodeSummaries()) {
+                java.util.HashMap<String, String> m = new java.util.HashMap<>();
+                int bar = s.indexOf('|');
+                m.put("title", s.substring(0, bar));
+                m.put("desc", s.substring(bar + 1));
+                rows.add(m);
+            }
+        } catch (Exception e) {
+            android.util.Log.e("retro41", "load nodes failed", e);
+        }
+        root.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         Button btn = new Button(this);
         btn.setText("连接 VPN");
@@ -42,13 +73,192 @@ public class MainActivity extends Activity {
         Button test = new Button(this);
         test.setText("测试经代理出网");
         test.setOnClickListener(v -> testViaProxy());
-        root.addView(btn);
-        root.addView(test);
+        Button auto = new Button(this);
+        auto.setText("自动化测试");
+        auto.setOnClickListener(v -> runAutoTest());
+        android.widget.LinearLayout btns = new android.widget.LinearLayout(this);
+        btns.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        btns.addView(btn);
+        btns.addView(test);
+        btns.addView(auto);
+        root.addView(btns);
         android.widget.TextView tv = new android.widget.TextView(this);
         tv.setId(R.id.tv_result);
         tv.setPadding(12, 24, 12, 12);
         root.addView(tv);
+        highlightSelected(list, rows);
         setContentView(root);
+        // 「指令触发」入口: adb shell am broadcast -a com.windoworld.retro41.RUN_TEST
+        if (getIntent() != null && getIntent().getBooleanExtra("autotest", false)) {
+            runAutoTest();
+        }
+    }
+
+    /** 单站点探测(与自检同一通道: 全局 VPN 下 App 自身流量经隧道)。 */
+    private static String probe(String urlStr) {
+        try {
+            java.net.URL url = new java.net.URL(urlStr);
+            java.net.HttpURLConnection conn =
+                    (java.net.HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            if ("https".equals(url.getProtocol())) {
+                ((javax.net.ssl.HttpsURLConnection) conn)
+                        .setSSLSocketFactory(tls12Factory());
+            }
+            int code = conn.getResponseCode();
+            return "HTTP " + code;
+        } catch (Exception e) {
+            return "失败:" + e.getClass().getSimpleName();
+        }
+    }
+
+    /** 自动化测试: 多站点端到端; 结果同时落 files/last_test.json 供指令读取。 */
+    private void runAutoTest() {
+        new Thread(() -> {
+            String text;
+            try {
+                JSONObject report = new JSONObject();
+                StringBuilder ui = new StringBuilder();
+                String[][] cases = {
+                        {"example_http", "http://example.com/"},
+                        {"google_204", "https://www.google.com/generate_204"},
+                        {"bing_https", "https://cn.bing.com/"},
+                };
+                int pass = 0;
+                for (String[] c : cases) {
+                    long t0 = android.os.SystemClock.elapsedRealtime();
+                    String r = probe(c[1]);
+                    long ms = android.os.SystemClock.elapsedRealtime() - t0;
+                    if (r.startsWith("HTTP ")) pass++;
+                    report.put(c[0], r + " (" + ms + "ms)");
+                    ui.append(c[0]).append(": ").append(r).append(" (").append(ms).append("ms)\n");
+                }
+                report.put("pass", pass);
+                report.put("total", cases.length);
+                report.put("version", appVersion());
+                report.put("time", new java.text.SimpleDateFormat("MM-dd HH:mm:ss",
+                        java.util.Locale.US).format(new java.util.Date()));
+                try {
+                    java.io.FileOutputStream out = openFileOutput("last_test.json", MODE_PRIVATE);
+                    out.write(report.toString(1).getBytes("UTF-8"));
+                    out.close();
+                } catch (Exception ignored) {
+                }
+                text = "自动化 " + pass + "/" + cases.length + "\n" + ui;
+            } catch (Exception e) {
+                text = "自动化测试异常: " + e;
+            }
+            final String show = text;
+            runOnUiThread(() -> {
+                android.widget.TextView tv = findViewById(R.id.tv_result);
+                if (tv != null) tv.setText(show);
+            });
+        }, "auto-test").start();
+    }
+
+    /** 高亮当前选择行(0=自动)。 */
+    private void highlightSelected(android.widget.ListView list,
+                                   java.util.List<java.util.HashMap<String, String>> rows) {
+        int idx = 0;
+        if (!"auto".equals(selected)) {
+            try {
+                idx = Integer.parseInt(selected.substring("node-".length())) + 1;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (idx >= 0 && idx < list.getChildCount()) {
+            list.getChildAt(idx).setBackgroundColor(0xFFDDDDFF);
+        }
+    }
+
+    /** 选中节点: 写 selected.txt; 隧道在跑则重启服务使新配置生效。 */
+    private void onPick(int position) {
+        selected = (position == 0) ? "auto" : ("node-" + (position - 1));
+        try {
+            java.io.FileOutputStream out =
+                    openFileOutput("selected.txt", MODE_PRIVATE);
+            out.write(selected.getBytes("UTF-8"));
+            out.close();
+        } catch (Exception e) {
+            android.util.Log.e("retro41", "save selected failed", e);
+        }
+        Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
+        if (tunnelRunning()) {
+            stopService(new Intent(this, VpnTunnel.class));
+            startService(new Intent(this, VpnTunnel.class));
+        }
+        recreate();
+    }
+
+    private boolean tunnelRunning() {
+        android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        for (android.app.ActivityManager.RunningServiceInfo s :
+                am.getRunningServices(Integer.MAX_VALUE)) {
+            if (VpnTunnel.class.getName().equals(s.service.getClassName())) return true;
+        }
+        return false;
+    }
+
+    /** 读选择; 读节点池摘要(名字|描述)。 */
+    private String readSelected() {
+        try (java.io.FileInputStream in = openFileInput("selected.txt")) {
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            String s = new String(buf, 0, Math.max(n, 0), "UTF-8").trim();
+            return s.isEmpty() ? "auto" : s;
+        } catch (Exception e) {
+            return "auto";
+        }
+    }
+
+    private java.util.List<String> buildNodeSummaries() throws Exception {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        out.add("自动选路线|sing-box urltest · 每 3 分钟全池探测取最快");
+        java.io.File f = new java.io.File(getFilesDir(), "nodes.json");
+        JSONObject root;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[(int) f.length()];
+            int n = in.read(buf);
+            root = new JSONObject(new String(buf, 0, Math.max(n, 0), "UTF-8"));
+        } catch (Exception e) {
+            java.io.InputStream in = getAssets().open("nodes.json");
+            byte[] buf = new byte[in.available()];
+            int n = in.read(buf);
+            in.close();
+            root = new JSONObject(new String(buf, 0, Math.max(n, 0), "UTF-8"));
+        }
+        org.json.JSONArray nodes = root.getJSONArray("nodes");
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject o = nodes.getJSONObject(i);
+            StringBuilder d = new StringBuilder();
+            d.append(o.optString("type")).append(' ');
+            d.append(o.optString("server")).append(':').append(o.optInt("port"));
+            if (o.has("delay_G") && o.opt("delay_G") != JSONObject.NULL) {
+                d.append(" · G ").append(o.optInt("delay_G")).append("ms");
+            }
+            String tags = o.optJSONArray("tags") != null ? o.optJSONArray("tags").toString() : "";
+            if (!tags.isEmpty()) d.append(" · ").append(tags);
+            out.add(sanitize(o.optString("name")) + "|" + d);
+        }
+        return out;
+    }
+
+    /**
+     * 界面文本白名单化: 只留 ASCII 可打印 + 中日韩汉字 + 常用符号。
+     * (节点名常带 emoji/代理对, 会撑爆 uiautomator 的 XML 序列化导致取证 dump 崩溃)
+     */
+    private static String sanitize(String s) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 0x20 && c <= 0x7E)
+                    || (c >= 0x4E00 && c <= 0x9FFF)
+                    || c == '·' || c == '—' || c == '–';
+            b.append(ok ? c : '?');
+        }
+        return b.toString();
     }
 
     /** 应用版本号(来自 PackageInfo.versionName; 读取失败时给出显式占位, 不静默)。 */
