@@ -85,16 +85,29 @@ public class VpnTunnel extends VpnService {
             chmod(sbox);
             chmod(t2s);
 
-            // 节点池资产: 首次运行时释放到 filesDir, 之后以文件版为准(便于替换升级)
-            File nodesFile = new File(dir, "nodes.json");
-            if (!nodesFile.exists()) {
-                copyAsset("nodes.json", nodesFile);
-            }
+            // 节点池加载优先级: filesDir(用户替换) > assets/nodes.resolved.json
+            // (GitHub Actions 干净网络多源解析产物, 见 .github/workflows/resolve-node-ips.yml)
+            // > assets/nodes.json(随包基线)。
             JSONArray nodes;
             try {
-                nodes = new JSONObject(readTextFile(nodesFile)).getJSONArray("nodes");
+                JSONObject root = null;
+                File nodesFile = new File(dir, "nodes.json");
+                if (nodesFile.exists()) {
+                    try {
+                        root = new JSONObject(readTextFile(nodesFile));
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (root == null) {
+                    try {
+                        root = new JSONObject(readAsset("nodes.resolved.json"));
+                    } catch (Exception e) {
+                        root = new JSONObject(readAsset("nodes.json"));
+                    }
+                }
+                nodes = root.getJSONArray("nodes");
             } catch (Exception e) {
-                Log.e(TAG, "nodes.json unreadable, fallback to single node.json", e);
+                Log.e(TAG, "nodes unreadable, fallback to single node.json", e);
                 JSONArray a = new JSONArray();
                 a.put(new JSONObject(readAsset("node.json")));
                 nodes = a;

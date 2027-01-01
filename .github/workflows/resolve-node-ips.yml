@@ -1,0 +1,56 @@
+name: resolve-node-ips
+
+# 用 GitHub Actions 的干净网络做「节点域名 -> IP」多源解析, 产物提交回本分支,
+# App 启动时优先加载 assets/nodes.resolved.json (见 VpnTunnel)。
+# 背景: 本地 UDP:53 会被抢答投毒, 单次系统解析可能给出错 A 记录(实测 yoyapai 的
+# es1.efv.me 被解析到不可达地址), 因此 IP 直填必须由可信网络多源交叉产出。
+#
+# 触发: 推 nodes.json 变更自动跑; 也可 workflow_dispatch 手动(带 force 参数没意义, 直接跑)。
+# 权限: 需要 contents: write 才能把结果 commit 回仓库。
+
+on:
+  push:
+    branches: [android-retro41]
+    paths:
+      - '_android/retro41/app/src/main/assets/nodes.json'
+      - '_android/retro41/tools/resolve_nodes.py'
+      - '.github/workflows/resolve-node-ips.yml'
+  schedule:
+    - cron: '17 2 * * *'     # 每天 UTC 02:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  resolve:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dnsutils
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq dnsutils
+
+      - name: Resolve (multi-source cross-check)
+        run: python3 _android/retro41/tools/resolve_nodes.py
+
+      - name: Commit resolved pool back
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add _android/retro41/app/src/main/assets/nodes.resolved.json
+          if git diff --cached --quiet; then
+            echo "no change"; exit 0
+          fi
+          git commit -m "chore(nodes): refresh resolved IPs from actions network"
+          git push origin HEAD:android-retro41 || {
+            echo "push failed (保护/权限?) — 结果保留在 artifact";
+            exit 0
+          }
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolution-report
+          path: _android/retro41/tools/resolution-report.json
