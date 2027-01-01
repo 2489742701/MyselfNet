@@ -38,17 +38,32 @@ jobs:
 
       - name: Android SDK (platform-27, build-tools 27.0.3, ndk r21d)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq unzip zip curl python3
-          mkdir -p "$HOME/android-sdk/cmdline-tools"
-          curl -sL -o cmdl.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          unzip -q cmdl.zip -d "$HOME/android-sdk/cmdline-tools/"
-          mkdir -p "$HOME/android-sdk/cmdline-tools/latest"
-          mv "$HOME/android-sdk/cmdline-tools/cmdline-tools/"* "$HOME/android-sdk/cmdline-tools/latest/" 2>/dev/null || true
-          yes | "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1
-          "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-27" "build-tools;27.0.3" \
-            "ndk;r21d" >/dev/null 2>&1
+          set +e
+          {
+            sudo apt-get update -qq && sudo apt-get install -y -qq unzip zip curl python3
+            mkdir -p "$HOME/android-sdk/cmdline-tools"
+            curl -sL -o cmdl.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q cmdl.zip -d "$HOME/android-sdk/cmdline-tools/"
+            mkdir -p "$HOME/android-sdk/cmdline-tools/latest"
+            mv "$HOME/android-sdk/cmdline-tools/cmdline-tools/"* "$HOME/android-sdk/cmdline-tools/latest/" 2>/dev/null || true
+            yes | "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" --licenses
+            "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-27" "build-tools;27.0.3" \
+              "ndk;r21d"
+            echo "SDK_MANAGER_EXIT=$?"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sdk-install.log"
+          rc=${PIPESTATUS[0]}
+          echo "---- tail of sdk-install.log ----"
+          tail -40 "$GITHUB_WORKSPACE/sdk-install.log"
           echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          exit $rc
+      - name: Upload SDK install log on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-install-log
+          path: sdk-install.log
+          if-no-files-found: ignore
 
       - name: Go ${{ env.GO_VERSION }}
         run: |
