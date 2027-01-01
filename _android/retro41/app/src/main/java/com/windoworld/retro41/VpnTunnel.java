@@ -168,7 +168,10 @@ public class VpnTunnel extends VpnService {
             b.setSession("Retro41");
             b.addAddress("10.111.0.2", 24);
             b.addRoute("0.0.0.0", 0);
-            b.addDnsServer("10.0.2.3");           // 模拟器环境 DNS; 真机由 DHCP 决定时可省
+            // DNS: 5.1+ 的 VPN 语义会把 DNS 一并收进 tun (4.x 常绕开), qemu 的
+            // 10.0.2.3 在 5.x 上因此无人应答 → 应用侧全 UnknownHost。改用公共 DNS,
+            // 查询随全局路由经 tun2socks→sing-box 转发 (与浏览器等全局语义一致)。
+            b.addDnsServer("223.5.5.5");       // 阿里公共 DNS; 真机亦可用
             tun = b.establish();
             if (tun == null) {
                 Log.e(TAG, "establish() returned null (授权未通过?)");
