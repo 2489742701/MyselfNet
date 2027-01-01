@@ -717,7 +717,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 界面文本白名单化(emoji/代理对会撑爆 uiautomator 的 XML 序列化)。 */
+    /** 界面文本白名单化(emoji/代理对会撑爆 uiautomator 的 XML 序列化); 非白名单字符直接丢弃, 不留一连串问号。 */
     private static String sanitize(String s) {
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
@@ -725,8 +725,8 @@ public class MainActivity extends Activity {
             boolean ok = (c >= 0x20 && c <= 0x7E)
                     || (c >= 0x4E00 && c <= 0x9FFF)
                     || c == '·' || c == '—' || c == '–';
-            b.append(ok ? c : '?');
+            if (ok) b.append(c);
         }
-        return b.toString();
+        return b.length() == 0 ? "?" : b.toString();
     }
 }
