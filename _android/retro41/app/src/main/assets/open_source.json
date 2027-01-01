@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "note": "「世界之窗」(Android) 由下列开源组件构建。各组件许可证原文见其仓库 LICENSE；本应用不包含任何闭源第三方组件。",
+  "app": {
+    "name": "世界之窗 (Retro41)",
+    "description": "旧机全局 VPN：TUN -> tun2socks -> sing-box，自动选路与手动选线、国内直连白名单、搜索与延迟显示。",
+    "source": "https://github.com/2489742701/MyselfNet"
+  },
+  "items": [
+    {
+      "name": "sing-box",
+      "version": "1.12.14",
+      "license": "GPL-3.0-or-later",
+      "url": "https://github.com/SagerNet/sing-box",
+      "usage": "代理内核：SOCKS 入站 + urltest 自动选路 + DoT/DNS 分流"
+    },
+    {
+      "name": "BadVPN (tun2socks)",
+      "version": "1.999.130",
+      "license": "BSD-2-Clause",
+      "url": "https://github.com/ambrop72/badvpn",
+      "usage": "TUN 报文转本机 SOCKS（防自环保护 fd 通道）"
+    },
+    {
+      "name": "shadowsocks-android",
+      "version": "2.10.8",
+      "license": "GPL-3.0-or-later",
+      "url": "https://github.com/shadowsocks/shadowsocks-android",
+      "usage": "tun2socks 的 Android 集成与 fd 交付实现参考"
+    }
+  ]
+}

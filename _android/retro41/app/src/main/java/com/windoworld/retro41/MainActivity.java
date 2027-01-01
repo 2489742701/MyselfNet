@@ -174,6 +174,15 @@ public class MainActivity extends Activity {
         root.addView(dbgToggle);
         root.addView(dbgBox);
 
+        // ---------- 关于 · 开源信息 (正式版标准动作: 公示上游与许可证) ----------
+        final TextView aboutToggle = new TextView(this);
+        aboutToggle.setText("关于 · 开源信息");
+        aboutToggle.setTextSize(11);
+        aboutToggle.setTextColor(C_OFF);
+        aboutToggle.setPadding(dp(20), dp(2), dp(20), dp(10));
+        aboutToggle.setOnClickListener(v -> showOpenSource());
+        root.addView(aboutToggle);
+
         setContentView(root);
 
         selected = readSelected();
@@ -301,6 +310,59 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return sel;
         }
+    }
+
+    /** 「关于 · 开源信息」: 清单是软编码的 assets/open_source.json, 逐条公示上游/版本/许可/仓库。 */
+    private void showOpenSource() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            JSONObject cfg = new JSONObject(readAssetText("open_source.json"));
+            JSONObject app = cfg.optJSONObject("app");
+            if (app != null) {
+                sb.append(sanitize(app.optString("name"))).append('\n')
+                        .append(sanitize(app.optString("description"))).append("\n\n");
+            }
+            sb.append(sanitize(cfg.optString("note"))).append("\n\n");
+            JSONArray items = cfg.optJSONArray("items");
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject o = items.getJSONObject(i);
+                    sb.append("【").append(sanitize(o.optString("name"))).append("】 ")
+                            .append(sanitize(o.optString("version"))).append('\n')
+                            .append("许可: ").append(sanitize(o.optString("license"))).append('\n')
+                            .append("仓库: ").append(sanitize(o.optString("url"))).append('\n');
+                    String usage = sanitize(o.optString("usage"));
+                    if (!usage.isEmpty()) {
+                        sb.append("用途: ").append(usage).append('\n');
+                    }
+                    sb.append('\n');
+                }
+            }
+        } catch (Exception e) {
+            sb.append("读取开源清单失败: ").append(e.toString());
+        }
+        android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.setTitle("开源信息");
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString());
+        tv.setTextSize(12);
+        tv.setTextColor(C_TEXT);
+        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(C_BG);
+        box.addView(sv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        Button close = new Button(this);
+        close.setText("关闭");
+        close.setTextColor(C_TEXT);
+        close.setBackgroundDrawable(outlineBg(C_LINE));
+        close.setOnClickListener(v -> dlg.dismiss());
+        box.addView(close);
+        dlg.setContentView(box);
+        dlg.show();
     }
 
     /** 构建「手动选择」弹层: 搜索框 + 节点卡(名称/地址/延迟) + 「连接此节点」。 */
