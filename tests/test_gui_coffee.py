@@ -187,11 +187,14 @@ def test_status_pill_and_button_states_follow_snapshot(win, qapp):
     assert "测速中 42%" in win.lbl_status.text()
     assert win.btn_refresh.text() == "✕ 取消测速" and win.btn_refresh.isEnabled()
     assert not win.prog.isHidden() and win.prog.value() == 42
-    # 启动自动测速中 → 按钮「⏳ 自动测速中…」(点了是排队重测, 不是取消)
+    # 启动自动测速中 → 按钮「⏳ 自动测速中…」(点了是排队重测, 不是取消);
+    # 胶囊/主按钮用同一口径「正在获取 x%」, 加载中不显示「停止加速」(此时停了没意义)
     bc.test_auto = True
     win._render()
     assert win.btn_refresh.text() == "⏳ 自动测速中…"
-    assert "自动测速中" in win.lbl_status.text()
+    assert "正在获取" in win.lbl_status.text()
+    assert win.power_btn.label.startswith("正在获取")
+    assert win.lbl_traffic_down.text() == "正在获取节点…" and win.lbl_traffic_up.text() == ""
     # 忙 (启动/停止) → 按钮禁用 + 文案
     bc.test_running = False
     bc.busy_ops = 1
