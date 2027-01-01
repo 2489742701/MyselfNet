@@ -39,6 +39,8 @@ public class MainActivity extends Activity {
     private static final int C_LINE = 0xFFE0E0E0;
 
     private NodeAdapter nodeAdapter;
+    private TextView lastPill;
+    private Button lastConnBtn;
 
     /** 当前选择: "auto"(自动选路) 或 "node-i"(手动第 i 个节点)。 */
     private String selected = "auto";
@@ -142,6 +144,8 @@ public class MainActivity extends Activity {
         refreshModeButtons(bAuto, bManual);
         nodeAdapter.setSelected(selected);
         refreshPill(pill, btnConn);
+        lastPill = pill;
+        lastConnBtn = btnConn;
         // 「指令触发」入口: adb shell am broadcast -a com.windoworld.retro41.RUN_TEST
         if (getIntent() != null && getIntent().getBooleanExtra("autotest", false)) {
             runAutoTest();
@@ -167,19 +171,47 @@ public class MainActivity extends Activity {
 
     private void refreshPill(TextView pill, Button btn) {
         boolean running = tunnelRunning();
-        pill.setText(running ? "已连接 · 全局隧道" : "未连接");
+        String sel = "auto".equals(selected) ? "自动选路" : nodeNameOf(selected);
+        pill.setText(running ? ("已连接 · " + sel) : "未连接");
         pill.setBackgroundDrawable(pillBg(running ? C_OK : C_OFF));
         btn.setText(running ? "断开 VPN" : "连接 VPN");
         btn.setBackgroundDrawable(pillBg(running ? C_OFF : C_ACCENT));
     }
 
-    /** 顶栏分段切换: 自动(selected="auto") / 手动(selected=具体 node)。 */
+    /** 当前手动选择对应的节点短名(超长截断); 自动模式返回 null。 */
+    private String nodeNameOf(String sel) {
+        if (!sel.startsWith("node-")) return null;
+        try {
+            JSONObject pool = loadPool();
+            int i = Integer.parseInt(sel.substring("node-".length()));
+            JSONArray a = pool.getJSONArray("nodes");
+            String n = sanitize(a.getJSONObject(i).optString("name"));
+            return n.length() > 14 ? n.substring(0, 14) + "…" : n;
+        } catch (Exception e) {
+            return sel;
+        }
+    }
+
+    /** 顶栏分段切换: auto=自动选路(selected="auto"); manual=手动(保持当前具体节点, 需再点列表项)。 */
     private void pickMode(boolean auto) {
         selected = auto ? "auto" : selected;
         if (!auto && !selected.startsWith("node-")) selected = "node-0";
         saveSelected(selected);
         Toast.makeText(this, auto ? "模式: 自动选路" : "模式: 手动(" + selected + ")",
                 Toast.LENGTH_SHORT).show();
+        if (tunnelRunning()) {   // 模式切换必须重建内核才生效
+            stopService(new Intent(this, VpnTunnel.class));
+            try {
+                Thread.sleep(700);
+            } catch (InterruptedException ignored) {
+            }
+            Intent svc = new Intent(this, VpnTunnel.class);
+            svc.putExtra("force", true);
+            startService(svc);
+        }
+        if (lastPill != null && lastConnBtn != null) {
+            refreshPill(lastPill, lastConnBtn);
+        }
     }
 
     private void refreshModeButtons(Button bAuto, Button bManual) {
@@ -205,6 +237,9 @@ public class MainActivity extends Activity {
             Intent svc = new Intent(this, VpnTunnel.class);
             svc.putExtra("force", true);
             startService(svc);
+        }
+        if (lastPill != null && lastConnBtn != null) {
+            refreshPill(lastPill, lastConnBtn);
         }
     }
 
