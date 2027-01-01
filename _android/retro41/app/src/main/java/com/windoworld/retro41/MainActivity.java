@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
     private final java.util.HashMap<Integer, String> latencies = new java.util.HashMap<>();
     private TextView lastPill;
     private Button lastConnBtn;
+    private Button lastAutoBtn;
+    private Button lastManualBtn;
 
     /** 当前选择: "auto"(自动选路) 或 "node-i"(手动第 i 个节点)。 */
     private String selected = "auto";
@@ -168,6 +170,8 @@ public class MainActivity extends Activity {
         refreshPill(pill, btnConn);
         lastPill = pill;
         lastConnBtn = btnConn;
+        lastAutoBtn = bAuto;
+        lastManualBtn = bManual;
         // 「指令触发」入口: adb shell am broadcast -a com.windoworld.retro41.RUN_TEST
         if (getIntent() != null && getIntent().getBooleanExtra("autotest", false)) {
             runAutoTest();
@@ -267,6 +271,11 @@ public class MainActivity extends Activity {
         if (lastPill != null && lastConnBtn != null) {
             refreshPill(lastPill, lastConnBtn);
         }
+        // 分段高亮与列表选中态必须同步刷新(否则点「手动选择」界面纹丝不动)
+        if (lastAutoBtn != null && lastManualBtn != null) {
+            refreshModeButtons(lastAutoBtn, lastManualBtn);
+        }
+        if (nodeAdapter != null) nodeAdapter.setSelected(selected);
     }
 
     private void refreshModeButtons(Button bAuto, Button bManual) {
