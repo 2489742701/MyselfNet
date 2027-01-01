@@ -65,24 +65,46 @@ jobs:
           path: sdk-install.log
           if-no-files-found: ignore
 
-      - name: Go ${{ env.GO_VERSION }}
+      - name: Go ${{ env.GO_VERSION }} (setup-go)
+        id: setupgo
+        continue-on-error: true
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Go ${{ env.GO_VERSION }} (mirror fallback)
+        if: steps.setupgo.outcome != 'success'
         run: |
-          set -e
+          set +e
           ver="${{ env.GO_VERSION }}"
-          ok=""
-          for url in \
-            "https://go.dev/dl/go${ver}.linux-amd64.tar.gz" \
-            "https://golang.google.cn/dl/go${ver}.linux-amd64.tar.gz" \
-            "https://mirrors.aliyun.com/golang/go${ver}.linux-amd64.tar.gz" \
-            "https://mirrors.ustc.edu.cn/golang/go${ver}.linux-amd64.tar.gz"; do
-            echo "== try $url"
-            if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o go.tgz "$url"; then
-              ok=1; break
-            fi
-          done
-          [ -n "$ok" ] || { echo "all Go mirrors failed"; exit 1; }
-          tar -C /usr/local -xzf go.tgz
-          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          {
+            ok=""
+            for url in \
+              "https://go.dev/dl/go${ver}.linux-amd64.tar.gz" \
+              "https://golang.google.cn/dl/go${ver}.linux-amd64.tar.gz" \
+              "https://mirrors.aliyun.com/golang/go${ver}.linux-amd64.tar.gz" \
+              "https://mirrors.ustc.edu.cn/golang/go${ver}.linux-amd64.tar.gz"; do
+              echo "== try $url"
+              if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o go.tgz "$url"; then
+                ok=1; break
+              fi
+            done
+            [ -n "$ok" ] || { echo "all Go mirrors failed"; exit 1; }
+            tar -C /usr/local -xzf go.tgz
+            echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+            go version
+          } 2>&1 | tee "$GITHUB_WORKSPACE/go-install.log"
+          rc=${PIPESTATUS[0]}
+          tail -20 "$GITHUB_WORKSPACE/go-install.log"
+          exit $rc
+
+      - name: Upload Go install log on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-install-log
+          path: go-install.log
+          if-no-files-found: ignore
 
       - name: Build sing-box ${{ env.SING_BOX_TAG }} (android x86 + armv7)
         env:
