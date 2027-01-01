@@ -10,14 +10,14 @@
   :root {
     --bg:#F3ECE4; --panel:#FFFBF7; --panel2:#F0E6DC;
     --fg:#4A3728; --muted:#8F7A68; --accent:#8B5E3C; --accent-hover:#734C2F;
-    --green:#5B8C5A; --warn:#D98A4E; --red:#C85A53; --border:#E8DDD2;
+    --border:#E8DDD2;
   }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg);
          font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
-  .wrap { max-width:980px; margin:0 auto; padding:0 20px; }
+  .wrap { max-width:820px; margin:0 auto; padding:0 20px; }
   header { border-bottom:1px solid var(--border); background:rgba(255,251,247,.92);
            position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
   header .wrap { display:flex; align-items:center; justify-content:space-between; height:64px; }
@@ -27,30 +27,20 @@
   nav a { color:var(--muted); margin-left:20px; font-size:14px; }
   nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
   h1 { font-size:30px; margin:44px 0 8px; }
-  .sub { color:var(--muted); margin:0 0 28px; }
-  h2 { font-size:21px; margin:40px 0 14px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:16px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:20px;
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:24px;
           box-shadow:0 2px 10px rgba(74,55,40,.05); }
-  .card h3 { margin:0 0 6px; font-size:17px; }
-  .card p { color:var(--muted); font-size:14px; margin:0 0 14px; }
-  .btn { display:inline-block; padding:10px 20px; border-radius:10px; font-weight:600; font-size:14px;
+  .card h3 { margin:0 0 8px; font-size:18px; }
+  .card p { color:var(--muted); font-size:14px; margin:0 0 18px; }
+  .btn { display:inline-block; padding:12px 22px; border-radius:10px; font-weight:700; font-size:15px;
          background:var(--accent); color:#FFFBF7; }
-  .btn.ghost { background:var(--panel2); color:var(--fg); border:1px solid var(--border); }
   .btn:hover { text-decoration:none; filter:brightness(1.06); }
-  code { font-family:Consolas,"SF Mono",Menlo,monospace; background:var(--panel2); padding:3px 8px;
-         border-radius:6px; font-size:12.5px; word-break:break-all; }
-  .qr { background:#fff; padding:10px; border-radius:10px; width:190px; height:190px; display:block; margin:8px 0; }
+  .meta { color:var(--muted); font-size:13px; margin:12px 0 0; }
+  ol { color:var(--muted); font-size:14px; padding-left:20px; }
+  ol b { color:var(--fg); }
   .note { background:rgba(139,94,60,.08); border-left:3px solid var(--accent); padding:12px 16px;
-          border-radius:0 8px 8px 0; color:var(--fg); font-size:14px; margin:16px 0; }
-  table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
-  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; font-size:13px; }
-  footer { margin-top:60px; border-top:1px solid var(--border); padding:24px 0 40px; color:var(--muted); font-size:13px; }
-  .qr-wrap { display:flex; gap:26px; flex-wrap:wrap; align-items:flex-start; margin:16px 0; }
-  .qr-item { text-align:center; font-size:13px; color:var(--muted); }
-  .hero-mascot { width:96px; border-radius:18px; border:1px solid var(--border); float:right;
-                 margin:44px 0 10px 18px; box-shadow:0 10px 24px rgba(74,55,40,.12); }
+          border-radius:0 8px 8px 0; color:var(--fg); font-size:14px; margin:20px 0; }
+  footer { margin-top:48px; border-top:1px solid var(--border); padding:24px 0 40px; color:var(--muted); font-size:13px; }
 </style>
 </head>
 <body>
@@ -60,119 +50,37 @@
     <nav>
       <a href="index.html">介绍</a>
       <a href="download.html" class="active">获取</a>
-      <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </div>
 </header>
 
 <div class="wrap">
-  <img class="hero-mascot" src="assets/mascot.png" alt="吉祥物小半点抱着地球仪">
   <h1>获取</h1>
-  <p class="sub">所有内容自动更新（每天北京时间 08:30 / 20:30）。点开链接即可，无需注册。</p>
+  <p class="sub">一个下载通道：桌面端最新版，解压即用。</p>
 
-  <h2>桌面端（Windows）</h2>
-  <div class="grid">
-    <div class="card">
-      <h3>🖥 Windoworld 桌面版 v1.4.1-beta (推荐)</h3>
-      <p><b>自带 mihomo 核心，解压即用</b>：运行 windoworld.exe，自动抓节点、自动测速选最优；
-         线路不可达自动换线；软件盒子魔方平铺（真实图标/分类/搜索）；右上角 G 徽标显示 Google 可达性；
-         最小化到托盘；关闭二次确认。</p>
-      <a class="btn" href="windoworld.zip">下载 windoworld.zip (88 MB · v1.4.1-beta)</a>
-      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/releases/download/v1.4.1-beta/windoworld-v1.4.1-beta-windows-x64.zip">GitHub Release 直链</a>
-      <a class="btn ghost" href="https://github.com/2489742701/MyselfNet/releases/tag/v1.4.1-beta" target="_blank" rel="noopener">Release 页</a>
-    </div>
-    <div class="card">
-      <h3>📦 源码运行 (开发者)</h3>
-      <p>克隆仓库后直接运行（需要 Python 3.12 + PySide6）：</p>
-      <pre style="background:#FFFBF7;border:1px solid var(--border);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:12.5px"><code>git clone https://github.com/2489742701/MyselfNet.git
-cd MyselfNet
-python windoworld_gui.py</code></pre>
-    </div>
+  <div class="card">
+    <h3>🖥 Windoworld 世界之窗 · 桌面版 v1.5.0</h3>
+    <p>自带代理核心，解压后运行 <b>windoworld.exe</b> 即可：自动抓节点、自动测速选最优；
+       线路不可达自动换线；软件盒子平铺启动常用程序（走代理）；右上角 G 徽标显示 Google 可达性。</p>
+    <a class="btn" href="https://github.com/2489742701/MyselfNet/releases/download/v1.5.0/windoworld-v1.5.0-windows-x64.zip">下载 windoworld v1.5.0 (Windows x64)</a>
+    <p class="meta">版本 v1.5.0 · Windows x64 · 压缩包约 73 MB</p>
   </div>
 
-  <h2>安卓端（SFA = sing-box for Android）</h2>
-  <div class="grid">
-    <div class="card">
-      <h3>📱 客户端 APK</h3>
-      <p>sing-box 官方安卓客户端，内置核心，装完直接导入订阅。</p>
-      <a class="btn" href="https://github.com/SagerNet/sing-box/releases/download/v1.12.14/SFA-1.12.14-universal.apk">下载 APK (63 MB)</a>
-      <a class="btn ghost" href="https://github.com/SagerNet/sing-box/releases" target="_blank" rel="noopener">最新版本</a>
-    </div>
-    <div class="card">
-      <h3>🔗 订阅地址</h3>
-      <p>每天自动更新，只包含存活节点，默认 AUTO 自动选延迟最低线路。</p>
-      <code>https://windoworld.localhost.cc/sfa_subscription.json</code>
-    </div>
-  </div>
-
-  <h3 style="margin-top:24px">手机扫码导入</h3>
-  <div class="qr-wrap">
-    <div class="qr-item">
-      <img class="qr" src="assets/qr_sfa.png" alt="SFA 订阅二维码">
-      SFA 订阅地址
-    </div>
-    <div class="qr-item">
-      <img class="qr" src="assets/qr_sub.png" alt="base64 订阅二维码">
-      v2rayN / 通用 base64 订阅
-    </div>
-  </div>
-
-  <h2>手机扫码（推荐）</h2>
-  <img src="assets/mobile_qr.png" alt="手机扫码" style="width:100%;max-width:460px;border-radius:12px;border:1px solid var(--border);display:block;margin:10px 0">
-  <div class="note">上面第一个码打开本页，第二个码是 SFA 订阅地址（在 SFA 里选 URL 导入时扫它）。</div>
-
-  <h2>订阅链接（多客户端通用）</h2>
-  <table>
-    <tr><th>文件</th><th>用途</th><th>链接</th></tr>
-    <tr><td><code>sfa_subscription.json</code></td><td>SFA / sing-box 安卓端（只含存活节点）</td>
-        <td><a href="https://windoworld.localhost.cc/sfa_subscription.json">raw</a></td></tr>
-    <tr><td><code>sub_base64.txt</code></td><td>v2rayN / Shadowrocket / NekoBox 通用 base64 订阅</td>
-        <td><a href="https://windoworld.localhost.cc/sub_base64.txt">raw</a></td></tr>
-    <tr><td><code>clash.yaml</code></td><td>Clash / mihomo 完整配置</td>
-        <td><a href="https://windoworld.localhost.cc/clash.yaml">raw</a></td></tr>
-    <tr><td><code>singbox.json</code></td><td>Sing-Box 完整配置</td>
-        <td><a href="https://windoworld.localhost.cc/singbox.json">raw</a></td></tr>
-    <tr><td><code>nodes.txt</code></td><td>全部节点 URI 明文</td>
-        <td><a href="https://windoworld.localhost.cc/nodes.txt">raw</a></td></tr>
-    <tr><td><code>alive_nodes.json</code></td><td>GitHub 端存活测速表（带 G/H 标签与延迟）</td>
-        <td><a href="https://windoworld.localhost.cc/alive_nodes.json">raw</a></td></tr>
-  </table>
-
-  <div class="note">
-    <b>订阅地址打不开？</b> <code>raw.githubusercontent.com</code> 在国内经常被墙。电脑端可以直接用仓库里的文件；
-    手机端如果拉不到，可以先用电脑下载 <code>sfa_subscription.json</code> 传到手机，再用 SFA 的「从文件导入」。
-    也可以试试镜像：<code>https://ghproxy.net/https://windoworld.localhost.cc/sfa_subscription.json</code>
-  </div>
-
-  <h2>手机端配置步骤</h2>
+  <h3 style="margin-top:28px">上手三步</h3>
   <ol>
-    <li>安装 SFA（上面 APK）。</li>
-    <li>打开 SFA → 配置（Configuration）→ 右上角 <b>+</b> → 类型选 <b>URL</b>。</li>
-    <li>名称填 <code>Windoworld</code>，URL 填上面那个订阅地址（或扫二维码）。</li>
-    <li>保存后回到主界面，选中该配置，点启动（▶）。</li>
-    <li>默认 <b>PROXY → AUTO</b> 会自动选延迟最低的存活节点，每 10 分钟自动复测。</li>
-  </ol>
-
-  <h2>Windows 端使用步骤</h2>
-  <ol>
-    <li>解压，运行 <code>windoworld.exe</code>。</li>
-    <li>首次启动自动抓取节点 + 全量测速（约 3-15 分钟，运行日志里看进度；之后每天 08:00 自动拉新节点，失败 30 分钟后自动补拉）。</li>
-    <li>点中间圆圈「开始加速」。</li>
-    <li>从「📦 软件盒子」启动浏览器/软件（自动走代理）；「常用软件」可直接添加系统已装的程序。</li>
-    <li>需要时再点「🌐 全局代理」（会先备份原设置，可一键恢复）。</li>
-    <li>线路挂了不用管：程序会自动换线，连续失败还会自动重新测速。</li>
+    <li><b>解压运行</b> — 双击 windoworld.exe（无需安装）。</li>
+    <li><b>首次启动自动初始化</b> — 自动抓取公开节点并全量测速（约 3–15 分钟），之后每天自动更新。</li>
+    <li><b>点中间圆圈「开始加速」</b> — 从「📦 软件盒子」里启动浏览器/常用软件即走代理。</li>
   </ol>
 
   <div class="note">
-    <b>吉祥物</b>：小半点 🐾 —— 开发者的宠物猫（布偶猫），Windoworld 世界之窗的形象大使。
-    她抱着地球仪的意思是：世界之窗，为你打开。
+    所有节点均来自公开互联网分享，仅供学习测试与临时使用；免费节点不稳定且有隐私风险，重要流量请使用付费服务。
   </div>
 </div>
 
 <footer>
   <div class="wrap">
-    Windoworld 世界之窗 · 布偶猫小半点守护的免费节点代理管家 ·
-    <a href="https://github.com/2489742701/MyselfNet" target="_blank" rel="noopener">GitHub 仓库</a>
+    Windoworld 世界之窗 · 布偶猫小半点守护的免费节点代理管家
   </div>
 </footer>
 </body>
