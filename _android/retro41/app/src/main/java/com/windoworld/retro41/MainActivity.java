@@ -183,6 +183,39 @@ public class MainActivity extends Activity {
         pill.setBackgroundDrawable(pillBg(running ? C_OK : C_OFF));
         btn.setText(running ? "断开 VPN" : "连接 VPN");
         btn.setBackgroundDrawable(pillBg(running ? C_OFF : C_ACCENT));
+        if (running && "auto".equals(selected)) {
+            // 自动模式下从内核日志取 urltest 实际命中的节点, 让「自动选了谁」可见
+            final TextView p = pill;
+            new Thread(() -> {
+                String hit = null;
+                try {
+                    java.io.File f = new java.io.File(getFilesDir(), "sb.log");
+                    if (f.exists()) {
+                        long len = f.length();
+                        int want = (int) Math.min(len, 8192);
+                        byte[] buf = new byte[want];
+                        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+                            raf.seek(len - want);
+                            raf.readFully(buf);
+                        }
+                        String tail = new String(buf, "UTF-8");
+                        java.util.regex.Matcher m = java.util.regex.Pattern
+                                .compile("\\[node-(\\d+)\\]").matcher(tail);
+                        while (m.find()) {
+                            hit = m.group(1);      // 取最后一个命中
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                final String show = (hit != null)
+                        ? ("已连接 · " + nodeNameOf("node-" + hit))
+                        : ("已连接 · " + sel);
+                runOnUiThread(() -> {
+                    if (!"auto".equals(selected) || !tunnelRunning()) return;
+                    p.setText(show);
+                });
+            }, "pill-refresh").start();
+        }
     }
 
     /** 当前手动选择对应的节点短名(超长截断); 自动模式返回 null。 */
@@ -285,6 +318,12 @@ public class MainActivity extends Activity {
         startService(new Intent(this, VpnTunnel.class));
         Toast.makeText(this, "隧道服务已启动 (v" + appVersion() + ")",
                 Toast.LENGTH_SHORT).show();
+        // 自动模式下等内核选路出结果后, 再刷一次胶囊(显示 urltest 命中的节点)
+        new android.os.Handler().postDelayed(() -> {
+            if (lastPill != null && lastConnBtn != null) {
+                refreshPill(lastPill, lastConnBtn);
+            }
+        }, 6000);
         recreate();
     }
 
