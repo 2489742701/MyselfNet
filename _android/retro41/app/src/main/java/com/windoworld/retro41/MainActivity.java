@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
     private static final int C_OFF = 0xFF9AA0A6;
     private static final int C_LINE = 0xFFE0E0E0;
 
+    private NodeAdapter nodeAdapter;
+
     /** 当前选择: "auto"(自动选路) 或 "node-i"(手动第 i 个节点)。 */
     private String selected = "auto";
 
@@ -93,10 +95,10 @@ public class MainActivity extends Activity {
             return;
         }
         final ListView list = new ListView(this);
-        final NodeAdapter adapter = new NodeAdapter(nodesRef);
-        list.setAdapter(adapter);
+        nodeAdapter = new NodeAdapter(nodesRef);
+        list.setAdapter(nodeAdapter);
         list.setDivider(null);
-        list.setOnItemClickListener((parent, view, position, id) -> onPick(position + 1)); // 0=自动行
+        list.setOnItemClickListener((parent, view, position, id) -> onPickNode(position));
         root.addView(list, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -108,12 +110,15 @@ public class MainActivity extends Activity {
         btnConn.setText("连接 VPN");
         btnConn.setTextColor(Color.WHITE);
         btnConn.setTypeface(Typeface.DEFAULT_BOLD);
+        btnConn.setPadding(dp(14), dp(13), dp(14), dp(13));
         btnConn.setBackgroundDrawable(pillBg(C_ACCENT));
         btnConn.setOnClickListener(v -> startOrStop(btnConn));
         Button btnTest = new Button(this);
         btnTest.setText("自动化测试");
-        btnTest.setTextColor(C_ACCENT);
-        btnTest.setBackgroundDrawable(outlineBg(C_ACCENT));
+        btnTest.setTextColor(Color.WHITE);
+        btnTest.setTypeface(Typeface.DEFAULT_BOLD);
+        btnTest.setPadding(dp(14), dp(13), dp(14), dp(13));
+        btnTest.setBackgroundDrawable(pillBg(C_TEXT));
         btnTest.setOnClickListener(v -> runAutoTest());
         btns.addView(btnConn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -124,16 +129,18 @@ public class MainActivity extends Activity {
         final TextView tv = new TextView(this);
         tv.setId(R.id.tv_result);
         tv.setText("选择路线后点『连接 VPN』。默认『自动选路』。");
-        tv.setTextSize(13);
+        tv.setTextSize(12);
         tv.setTextColor(C_SUB);
-        tv.setPadding(dp(16), dp(4), dp(16), dp(16));
-        root.addView(tv);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(tv);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(92)));
 
         setContentView(root);
 
         selected = readSelected();
         refreshModeButtons(bAuto, bManual);
-        adapter.setSelected(selected);
+        nodeAdapter.setSelected(selected);
         refreshPill(pill, btnConn);
         // 「指令触发」入口: adb shell am broadcast -a com.windoworld.retro41.RUN_TEST
         if (getIntent() != null && getIntent().getBooleanExtra("autotest", false)) {
@@ -183,10 +190,11 @@ public class MainActivity extends Activity {
         bManual.setBackgroundDrawable(!auto ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
     }
 
-    /** 列表中第 1..N 项为节点(0 = 自动行)。 */
-    private void onPick(int position) {
+    /** 列表项点击: position 0=自动行, p>=1 => 节点索引 p-1。 */
+    private void onPickNode(int position) {
         selected = (position == 0) ? "auto" : ("node-" + (position - 1));
         saveSelected(selected);
+        if (nodeAdapter != null) nodeAdapter.setSelected(selected);
         Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
         if (tunnelRunning()) {
             stopService(new Intent(this, VpnTunnel.class));
@@ -198,7 +206,6 @@ public class MainActivity extends Activity {
             svc.putExtra("force", true);
             startService(svc);
         }
-        recreate();
     }
 
     private void startOrStop(Button btn) {
@@ -470,6 +477,7 @@ public class MainActivity extends Activity {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         g.setCornerRadius(dp(8));
+        g.setColor(C_CARD);          // 不填色会默认纯黑实心(老坑), 必须显式白底
         g.setStroke(dp(1), color);
         return g;
     }
@@ -508,8 +516,8 @@ public class MainActivity extends Activity {
         @Override
         public android.view.View getView(int p, android.view.View convert, android.view.ViewGroup parent) {
             LinearLayout card = new LinearLayout(parent.getContext());
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(14), dp(10), dp(14), dp(10));
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(android.view.Gravity.CENTER_VERTICAL);
             boolean isAuto = (p == 0);
             boolean chosen = isAuto ? "auto".equals(cur) : cur.equals("node-" + (p - 1));
             TextView t1 = new TextView(parent.getContext());
@@ -525,9 +533,6 @@ public class MainActivity extends Activity {
                     StringBuilder d = new StringBuilder();
                     d.append(o.optString("type")).append(' ').append(o.optString("server"))
                             .append(':').append(o.optInt("port"));
-                    if (o.has("delay_G") && o.opt("delay_G") != JSONObject.NULL) {
-                        d.append(" · G ").append(o.optInt("delay_G")).append("ms");
-                    }
                     if (o.optJSONArray("tags") != null) {
                         d.append(" · ").append(o.optJSONArray("tags").toString());
                     }
@@ -544,8 +549,31 @@ public class MainActivity extends Activity {
             t2.setText(sub);
             t2.setTextSize(11);
             t2.setTextColor(C_SUB);
-            card.addView(t1);
-            card.addView(t2);
+            LinearLayout textCol = new LinearLayout(parent.getContext());
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.addView(t1);
+            textCol.addView(t2);
+            card.addView(textCol, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            // 右侧: 参考延迟 chip / 选中标记
+            TextView chip = new TextView(parent.getContext());
+            String chipText = "";
+            if (!isAuto) {
+                try {
+                    Object dg = arr.getJSONObject(p - 1).opt("delay_G");
+                    if (dg != JSONObject.NULL && dg != null) {
+                        chipText = "G " + arr.getJSONObject(p - 1).optInt("delay_G");
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            chip.setText(chosen ? "当前" : chipText);
+            chip.setTextSize(11);
+            chip.setTextColor(chosen ? Color.WHITE : C_SUB);
+            chip.setPadding(dp(8), dp(4), dp(8), dp(4));
+            chip.setBackgroundDrawable(
+                    chosen ? pillBg(C_ACCENT) : outlineBg(C_LINE));
+            card.addView(chip);
             android.graphics.drawable.GradientDrawable bg =
                     new android.graphics.drawable.GradientDrawable();
             bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
