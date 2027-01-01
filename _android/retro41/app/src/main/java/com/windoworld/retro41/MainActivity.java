@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setTitle("Retro41 v" + appVersion());
+        setTitle("世界之窗 v" + appVersion());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         plp.gravity = android.view.Gravity.CENTER_VERTICAL;
         bar.addView(pill, plp);
         TextView title = new TextView(this);
-        title.setText("Retro41 v" + appVersion());
+        title.setText("世界之窗 v" + appVersion());
         title.setTextSize(12);
         title.setTextColor(C_SUB);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
