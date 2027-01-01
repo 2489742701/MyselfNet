@@ -1541,7 +1541,7 @@ class CoffeeWindow(QWidget):
             if test["auto"]:
                 # 启动自动化里的首次/每日长测速也走 auto=True: 胶囊写清是自动任务,
                 # 免得用户以为程序卡死 (首次全量测速最长约 15 分钟)
-                return "● 自动测速中…"
+                return f"● 正在获取 {int(test['progress'])}%"
             return f"● 测速中 {int(test['progress'])}%"
         if busy["active"]:
             # _guarded_launch 启动软件/浏览器时会置忙碌文案「正在打开 XX…」
@@ -1609,8 +1609,12 @@ class CoffeeWindow(QWidget):
             self.power_btn.set_state(running, label, busy=True)
             self.power_btn.setEnabled(False)
         else:
-            self.power_btn.set_state(running, "停止加速" if running else "开始加速",
-                                     busy=bool(test["running"]))
+            if test["running"]:
+                # 获取/测速阶段核心已起但还没确认可用线路: 主按钮不该写「停止加速」
+                # (此时停了也没意义), 显示进行中的百分比, 与胶囊口径一致。
+                self.power_btn.set_state(running, f"正在获取 {int(test['progress'])}%", busy=True)
+            else:
+                self.power_btn.set_state(running, "停止加速" if running else "开始加速", busy=False)
             self.power_btn.setEnabled(not busy["active"])
 
         # ---- 全局代理按钮
@@ -1641,12 +1645,18 @@ class CoffeeWindow(QWidget):
             self.prog.hide()
 
         # ---- 实时网速 (参考稿 renderTraffic): 只在核心在线时显示, 数据是轮询线程 2s 采样
+        #      获取/测速未完成前不摆 ↑0 KB/s ↓0 KB/s 占位, 直接写明「正在获取节点…」,
+        #      拿到可用线路后才换成真实上下行。
         traffic = snap.get("traffic") or {}
         for w in (self.lbl_traffic_down, self.lbl_traffic_up):
             w.setVisible(running)
         if running:
-            self.lbl_traffic_down.setText("↓ " + self._fmt_speed(traffic.get("down")))
-            self.lbl_traffic_up.setText("↑ " + self._fmt_speed(traffic.get("up")))
+            if test["running"]:
+                self.lbl_traffic_down.setText("正在获取节点…")
+                self.lbl_traffic_up.setText("")
+            else:
+                self.lbl_traffic_down.setText("↓ " + self._fmt_speed(traffic.get("down")))
+                self.lbl_traffic_up.setText("↑ " + self._fmt_speed(traffic.get("up")))
 
         # ---- 下载测速进度条 (参考稿 speed-bar): 有节点内字节进度或节点计数才显示
         sp = snap["speed"]

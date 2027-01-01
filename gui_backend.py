@@ -980,6 +980,32 @@ class Backend:
                         done=self.kick_poll, on_error="!! 切换全局代理失败: {what}")
 
     # ------------------------------------------------------------ 命令: 抓取 / 测速 / 取消 / 排队
+    def _preflight_old_nodes(self) -> None:
+        """拉新节点【之前】先拿现有可用节点做一次轻量存活扫描 (84 节点×2 站 ≈ 秒级)。
+
+        目的 (用户拍板的顺序): 先确认旧节点哪些还活着, 把连不上的按 record_results
+        规则累计失败 (连续 2 次进失效表并 ban), 再让 load_proxies(include_dead=False)
+        把它们挡在候选之外 —— 然后才去抓新节点补充, 避免新旧混在一起盲测 15 分钟。
+        """
+        try:
+            import proxy_common as pc
+            import proxy_test as pt
+            proxies = pc.load_proxies(include_dead=False)      # 已判死的直接不再浪费探测
+            if not proxies:
+                return
+            names = [p["name"] for p in proxies]
+            idents = {p["name"]: pc.proxy_identity(p) for p in proxies}
+            self._set_busy_label("检查现有节点…")
+            res = pt.test_delay_batch(names, workers=pt.FAST_WORKERS, timeout_ms=5000,
+                                      progress=None, cancel=None, identities=idents)
+            st = pc.record_results(res)
+            alive = sum(1 for r in res if r.get("ok"))
+            self._log(f"旧节点预检: {alive}/{len(res)} 可用;"
+                      f" 新拉黑 {st.get('newly_banned', 0)} 个, 恢复 {st.get('recovered', 0)} 个")
+        except Exception as e:
+            # 预检失败不能拖垮主流程: 留痕后继续原有抓取+测速
+            self._log(f"(旧节点预检跳过: {type(e).__name__}: {e})")
+
     def cmd_fetch_and_test(self) -> None:
         """「拉取测速」按钮: 抓最新节点 → 测速选优并挂载。
 
@@ -999,6 +1025,9 @@ class Backend:
             self._fetch_gen += 1            # 新一轮抓取代次: 旧线程的收尾随之失效
 
         def work():
+            # ① 先验旧: 现有节点哪些还能用先摸清, 连不上的按规则累计/拉黑 (见 _preflight_old_nodes)
+            self._preflight_old_nodes()
+            # ② 再抓新节点补充
             self._log("开始抓取节点…")
             from fetch_nodes import run_fetch
             from auto_tasks import mark_fetched_today
@@ -1580,6 +1609,9 @@ class Backend:
         except Exception as e:
             # 检测失败不是致命问题, 但要留痕: 状态悄悄不一致时至少有日志可查
             self._log(f"(外部核心检测失败, 跳过: {type(e).__name__}: {e})")
+        # 先验旧: 现有节点做一次轻量存活扫描并按规则剔除连不上的 (用户拍板顺序:
+        # 旧的先测干净, 再让抓取补充新节点), 详见 _preflight_old_nodes
+        self._preflight_old_nodes()
         fetched = ensure_fresh()
         if fetched:
             self._log("✓ 启动时已自动抓取最新节点")
