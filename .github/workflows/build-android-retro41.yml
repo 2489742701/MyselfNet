@@ -121,6 +121,8 @@ jobs:
           export ANDROID_NDK="$ANDROID_HOME/ndk/21.4.7075529"
           [ -d "$ANDROID_NDK" ] || export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
           BIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          # 注意: 用 `> file`(重定向到文件)而不是 `| tee` —— 管道会开子 shell,
+          # 块内的 CCX86/CCARM 赋值不会带出来(曾导致 "no usable NDK clang" 误报)。
           {
             echo "== NDK dir: $ANDROID_NDK"
             ls "$ANDROID_NDK"
@@ -130,11 +132,10 @@ jobs:
             CCARM=$(ls "$BIN"/armv7a-linux-androideabi*-clang 2>/dev/null | head -1)
             echo "CCX86=$CCX86"
             echo "CCARM=$CCARM"
-          } 2>&1 | tee "$GITHUB_WORKSPACE/sb-toolchain.log"
+          } > "$GITHUB_WORKSPACE/sb-toolchain.log" 2>&1
           export CCX86 CCARM
+          cat "$GITHUB_WORKSPACE/sb-toolchain.log"
           [ -n "$CCX86" ] && [ -n "$CCARM" ] || { echo "no usable NDK clang"; exit 1; }
-          rc=${PIPESTATUS[0]}
-          [ $rc -ne 0 ] && exit $rc
           {
             ok=""
             for url in \
@@ -146,8 +147,8 @@ jobs:
               if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o sb.tgz "$url"; then ok=1; break; fi
             done
             [ -n "$ok" ] || { echo "all sing-box sources failed"; exit 1; }
-          } 2>&1 | tee "$GITHUB_WORKSPACE/sb-src.log"
-          rc=${PIPESTATUS[0]}
+          } > "$GITHUB_WORKSPACE/sb-src.log" 2>&1
+          rc=$?
           tail -10 "$GITHUB_WORKSPACE/sb-src.log"
           [ $rc -ne 0 ] && exit $rc
           set -e
