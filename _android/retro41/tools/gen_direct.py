@@ -62,17 +62,34 @@ def main():
     proj = os.path.dirname(here)
     ap.add_argument("--data-dir",
                     default=os.path.join(proj, "..", "ci_artifacts", "geosite", "dlc", "data"))
+    ap.add_argument("--source-git",
+                    help="可选: 直接 clone 该 geosite 仓库(HTTPS 或 git@…)到临时目录后生成;"
+                         "给出时忽略 --data-dir")
     ap.add_argument("--out",
                     default=os.path.join(proj, "app", "src", "main", "assets", "direct_domains.json"))
     args = ap.parse_args()
+
+    tmp_clone = None
+    if args.source_git:
+        import subprocess
+        import tempfile
+        tmp_clone = tempfile.mkdtemp(prefix="geosite-")
+        dest = os.path.join(tmp_clone, "repo")
+        subprocess.run(["git", "clone", "--depth", "1", args.source_git, dest],
+                       check=True)
+        args.data_dir = os.path.join(dest, "data")
 
     geo, files, skipped = load_geo(args.data_dir)
     print("geo files expanded: %d" % files)
     print("geo entries(domain+full): %d" % len(geo))
     print("skipped kinds: %s" % (skipped or "{}"))
 
-    with open(args.out, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
+    if os.path.isfile(args.out):
+        with open(args.out, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+    else:
+        # 目标文件不存在(首次生成/新路径): 以空直连集起步
+        cfg = {"domains": [], "cidrs": [], "hosts": {}}
 
     old = list(cfg.get("domains", []))
     merged = sorted(set(old) | geo)

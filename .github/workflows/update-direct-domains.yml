@@ -1,0 +1,44 @@
+name: update-direct-domains
+
+# 每日从 geosite:cn (v2fly/domain-list-community) 刷新国内直连白名单并回写分支,
+# 资产变化会自然触发 build-android-retro41 出新 APK。手动也可一键触发。
+on:
+  schedule:
+    - cron: "17 18 * * *"   # UTC 18:17 = 北京时间次日 02:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: android-retro41
+          sparse-checkout: |
+            _android/retro41
+
+      - uses: actions/setup-python@v5
+
+      - name: Regenerate from geosite:cn
+        run: |
+          cd _android/retro41
+          python3 tools/gen_direct.py \
+            --source-git https://github.com/v2fly/domain-list-community.git \
+            --out app/src/main/assets/direct_domains.json
+
+      - name: Commit and push if changed
+        run: |
+          cd _android/retro41
+          if git diff --quiet -- app/src/main/assets/direct_domains.json; then
+            echo "no change"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41899892+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/direct_domains.json
+          git commit -m "chore(retro41): daily refresh geosite:cn direct whitelist"
+          git push origin HEAD:android-retro41
