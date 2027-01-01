@@ -46,6 +46,12 @@ public class MainActivity extends Activity {
     private Button lastConnBtn;
     private Button lastAutoBtn;
     private Button lastManualBtn;
+    /** 首屏「当前线路 · 延迟」信息行 (正式版界面)。 */
+    private TextView lastBestLabel;
+    /** 「手动选择」弹层: 搜索 + 节点卡 + 连接此节点。 */
+    private android.app.Dialog manualPicker;
+    /** 节点池缓存 (首屏信息行的参考延迟用)。 */
+    private JSONArray poolNodes;
 
     /** 当前选择: "auto"(自动选路) 或 "node-i"(手动第 i 个节点)。 */
     private String selected = "auto";
@@ -58,28 +64,41 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        // ---------- 顶栏 ----------
+        // ---------- 顶栏 (浅色, 去掉旧版深色条) ----------
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(C_BAR);
-        bar.setPadding(dp(20), dp(14), dp(16), dp(14));
-        TextView title = new TextView(this);
-        title.setText("Retro41 v" + appVersion());
-        title.setTextSize(18);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.WHITE);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.gravity = android.view.Gravity.CENTER_VERTICAL;
-        bar.addView(title, tlp);
+        bar.setBackgroundColor(C_BG);          // 与页面同底色, 不再是黑条
+        bar.setPadding(dp(20), dp(12), dp(16), dp(4));
         final TextView pill = new TextView(this);
         pill.setText("未连接");
         pill.setTextSize(12);
         pill.setTextColor(Color.WHITE);
         pill.setPadding(dp(12), dp(5), dp(12), dp(5));
         pill.setBackgroundDrawable(pillBg(C_OFF));
-        bar.addView(pill);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        plp.gravity = android.view.Gravity.CENTER_VERTICAL;
+        bar.addView(pill, plp);
+        TextView title = new TextView(this);
+        title.setText("Retro41 v" + appVersion());
+        title.setTextSize(12);
+        title.setTextColor(C_SUB);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.gravity = android.view.Gravity.CENTER_VERTICAL;
+        tlp.leftMargin = dp(8);
+        bar.addView(title, tlp);
         root.addView(bar);
+
+        // ---------- 当前线路 + 延迟 (正式版首屏信息区) ----------
+        final TextView lblBest = new TextView(this);
+        lblBest.setText("未连接 · 选择路线后点『连接 VPN』");
+        lblBest.setTextSize(13);
+        lblBest.setTextColor(C_TEXT);
+        lblBest.setPadding(dp(20), dp(10), dp(20), dp(4));
+        root.addView(lblBest);
+        lastBestLabel = lblBest;
 
         // ---------- 模式分段(自动 / 手动) ----------
         LinearLayout seg = new LinearLayout(this);
@@ -101,81 +120,10 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return;
         }
-        // 搜索框: 按名称/地址/类型过滤下方卡片(自动行始终保留)
-        final EditText search = new EditText(this);
-        search.setHint("搜索节点…");
-        search.setSingleLine(true);
-        search.setTextSize(13);
-        search.setTextColor(C_TEXT);
-        search.setHintTextColor(C_OFF);
-        search.setPadding(dp(12), dp(8), dp(12), dp(8));
-        android.graphics.drawable.GradientDrawable sBg =
-                new android.graphics.drawable.GradientDrawable();
-        sBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        sBg.setCornerRadius(dp(8));
-        sBg.setColor(C_CARD);
-        sBg.setStroke(dp(1), C_LINE);
-        search.setBackgroundDrawable(sBg);
-        root.addView(search, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        final ListView list = new ListView(this);
+        // ---------- 手动选择弹层 (正式版: 搜索 + 节点卡 + 连接此节点) ----------
+        poolNodes = nodesRef;
         nodeAdapter = new NodeAdapter(nodesRef);
-        list.setAdapter(nodeAdapter);
-        list.setDivider(null);
-        list.setOnItemClickListener((parent, view, position, id) -> onPickNode(position));
-        // 当前选中的节点行滚动到可见(考虑过滤后的位置)
-        if (selected.startsWith("node-")) {
-            try {
-                int idx = Integer.parseInt(selected.substring(5));
-                list.setSelection(nodeAdapter.positionOf(idx));
-            } catch (Exception ignored) {
-            }
-        }
-        // 搜索无匹配时的占位提示(独立于列表, 避免出现不可点的空行)
-        final TextView tvEmpty = new TextView(this);
-        tvEmpty.setText("没有匹配的节点");
-        tvEmpty.setTextSize(12);
-        tvEmpty.setTextColor(C_OFF);
-        tvEmpty.setGravity(android.view.Gravity.CENTER);
-        tvEmpty.setPadding(dp(8), dp(10), dp(8), dp(10));
-        tvEmpty.setVisibility(android.view.View.GONE);
-        root.addView(tvEmpty, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        // 软键盘「搜索」键: 收起输入法(4.1 上键盘会挡住底部按钮, 不收就点不到)
-        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        search.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
-                android.view.inputmethod.InputMethodManager imm =
-                        (android.view.inputmethod.InputMethodManager)
-                                getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
-                return true;
-            }
-            return false;
-        });
-        search.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
-                String q = s == null ? "" : s.toString().trim();
-                nodeAdapter.setQuery(s == null ? "" : s.toString());
-                tvEmpty.setVisibility(q.isEmpty() || nodeAdapter.getCount() > 1
-                        ? android.view.View.GONE : android.view.View.VISIBLE);
-                if (selected.startsWith("node-")) {
-                    try {
-                        list.setSelection(nodeAdapter.positionOf(
-                                Integer.parseInt(selected.substring(5))));
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-
-            @Override public void afterTextChanged(android.text.Editable s) { }
-        });
-        root.addView(list, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        manualPicker = buildManualPicker(nodesRef);
 
         // ---------- 主操作区 ----------
         LinearLayout btns = new LinearLayout(this);
@@ -188,6 +136,14 @@ public class MainActivity extends Activity {
         btnConn.setPadding(dp(14), dp(13), dp(14), dp(13));
         btnConn.setBackgroundDrawable(pillBg(C_ACCENT));
         btnConn.setOnClickListener(v -> startOrStop(btnConn));
+        btns.addView(btnConn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(btns);
+
+        // ---------- 调试区 (正式版默认收起; 点「调试信息」才展开) ----------
+        final LinearLayout dbgBox = new LinearLayout(this);
+        dbgBox.setOrientation(LinearLayout.VERTICAL);
+        dbgBox.setVisibility(android.view.View.GONE);
         Button btnTest = new Button(this);
         btnTest.setText("自动化测试");
         btnTest.setTextColor(Color.WHITE);
@@ -195,12 +151,7 @@ public class MainActivity extends Activity {
         btnTest.setPadding(dp(14), dp(13), dp(14), dp(13));
         btnTest.setBackgroundDrawable(pillBg(C_TEXT));
         btnTest.setOnClickListener(v -> runAutoTest());
-        btns.addView(btnConn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        btns.addView(btnTest, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(btns);
-
+        dbgBox.addView(btnTest);
         final TextView tv = new TextView(this);
         tv.setId(R.id.tv_result);
         tv.setText("选择路线后点『连接 VPN』。默认『自动选路』。");
@@ -208,8 +159,20 @@ public class MainActivity extends Activity {
         tv.setTextColor(C_SUB);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(tv);
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        dbgBox.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(92)));
+        final TextView dbgToggle = new TextView(this);
+        dbgToggle.setText("调试信息 ▾");
+        dbgToggle.setTextSize(11);
+        dbgToggle.setTextColor(C_OFF);
+        dbgToggle.setPadding(dp(20), dp(8), dp(20), dp(10));
+        dbgToggle.setOnClickListener(v -> {
+            boolean show = dbgBox.getVisibility() != android.view.View.VISIBLE;
+            dbgBox.setVisibility(show ? android.view.View.VISIBLE : android.view.View.GONE);
+            dbgToggle.setText(show ? "调试信息 ▴" : "调试信息 ▾");
+        });
+        root.addView(dbgToggle);
+        root.addView(dbgBox);
 
         setContentView(root);
 
@@ -264,6 +227,33 @@ public class MainActivity extends Activity {
         pill.setBackgroundDrawable(pillBg(running ? C_OK : C_OFF));
         btn.setText(running ? "断开 VPN" : "连接 VPN");
         btn.setBackgroundDrawable(pillBg(running ? C_OFF : C_ACCENT));
+
+        // ---- 首屏信息行: 模式 + 当前线路 + 延迟 (手动优先展示实测, 其次参考 G 值) ----
+        if (lastBestLabel != null) {
+            String best;
+            if (!running) {
+                best = "未连接 · 选择路线后点『连接 VPN』";
+            } else if ("auto".equals(selected)) {
+                best = "自动选路 · 全池测速取最快的一跳";
+            } else {
+                best = "手动 · " + nodeNameOf(selected);
+                try {
+                    int idx = Integer.parseInt(selected.substring(5));
+                    String measured = latencies.get(idx);
+                    if (measured != null && !measured.isEmpty()) {
+                        best += " · " + measured;
+                    } else {
+                        JSONObject o = poolNodes != null && idx >= 0 && idx < poolNodes.length()
+                                ? poolNodes.optJSONObject(idx) : null;
+                        if (o != null && o.has("delay_G") && !o.isNull("delay_G")) {
+                            best += " · 参考延迟 " + o.optInt("delay_G") + "ms";
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            lastBestLabel.setText(best);
+        }
         if (running && "auto".equals(selected)) {
             // 自动模式下从内核日志取 urltest 实际命中的节点, 让「自动选了谁」可见
             final TextView p = pill;
@@ -313,13 +303,125 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 顶栏分段切换: auto=自动选路(selected="auto"); manual=手动(保持当前具体节点, 需再点列表项)。 */
+    /** 构建「手动选择」弹层: 搜索框 + 节点卡(名称/地址/延迟) + 「连接此节点」。 */
+    private android.app.Dialog buildManualPicker(JSONArray nodesRef) {
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.setTitle("手动选择节点");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(C_BG);
+        box.setPadding(dp(12), dp(8), dp(12), dp(12));
+
+        // 搜索: 与旧内联列表同规则 (名称/地址/类型, 自动行常驻)
+        final EditText search = new EditText(this);
+        search.setHint("搜索节点…");
+        search.setSingleLine(true);
+        search.setTextSize(13);
+        search.setTextColor(C_TEXT);
+        search.setHintTextColor(C_OFF);
+        search.setPadding(dp(12), dp(8), dp(12), dp(8));
+        android.graphics.drawable.GradientDrawable sBg =
+                new android.graphics.drawable.GradientDrawable();
+        sBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        sBg.setCornerRadius(dp(8));
+        sBg.setColor(C_CARD);
+        sBg.setStroke(dp(1), C_LINE);
+        search.setBackgroundDrawable(sBg);
+        box.addView(search, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final NodeAdapter adapter = new NodeAdapter(nodesRef);
+        adapter.setSelected(selected);
+        final ListView list = new ListView(this);
+        list.setAdapter(adapter);
+        list.setDivider(null);
+        final TextView tvEmpty = new TextView(this);
+        tvEmpty.setText("没有匹配的节点");
+        tvEmpty.setTextSize(12);
+        tvEmpty.setTextColor(C_OFF);
+        tvEmpty.setGravity(android.view.Gravity.CENTER);
+        tvEmpty.setPadding(dp(8), dp(10), dp(8), dp(10));
+        tvEmpty.setVisibility(android.view.View.GONE);
+        box.addView(tvEmpty, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+                return true;
+            }
+            return false;
+        });
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                String q = s == null ? "" : s.toString().trim();
+                adapter.setQuery(q);
+                tvEmpty.setVisibility(q.isEmpty() || adapter.getCount() > 1
+                        ? android.view.View.GONE : android.view.View.VISIBLE);
+            }
+
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+
+        // 点行=选中高亮(记录 pendingPosition); 由「连接此节点」统一执行切换
+        final int[] pending = {-1};
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            pending[0] = position;
+            adapter.setSelected(position == 0 ? "auto"
+                    : ("node-" + adapter.nodeIndexOf(position)));
+        });
+        box.addView(list, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(4), dp(10), dp(4), 0);
+        Button btnUse = new Button(this);
+        btnUse.setText("连接此节点");
+        btnUse.setTextColor(Color.WHITE);
+        btnUse.setTypeface(Typeface.DEFAULT_BOLD);
+        btnUse.setPadding(dp(14), dp(12), dp(14), dp(12));
+        btnUse.setBackgroundDrawable(pillBg(C_ACCENT));
+        btnUse.setOnClickListener(v -> {
+            if (pending[0] < 0) {
+                Toast.makeText(this, "请先点选一个节点", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int pos = pending[0];
+            dlg.dismiss();
+            onPickNodeAt(pos == 0 ? -1 : adapter.nodeIndexOf(pos));   // 弹层适配器位置 -> 真实索引
+        });
+        Button btnCancel = new Button(this);
+        btnCancel.setText("取消");
+        btnCancel.setTextColor(C_SUB);
+        btnCancel.setPadding(dp(14), dp(12), dp(14), dp(12));
+        btnCancel.setBackgroundDrawable(outlineBg(C_LINE));
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        row.addView(btnUse, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(btnCancel, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(row);
+        dlg.setContentView(box);
+        return dlg;
+    }
+
+    /** 顶栏分段切换: auto=直接切自动; manual=弹出「手动选择」弹层(确认前不改变现状)。 */
     private void pickMode(boolean auto) {
-        selected = auto ? "auto" : selected;
-        if (!auto && !selected.startsWith("node-")) selected = "node-0";
+        if (!auto) {                       // 手动 = 弹层选择, 不在点击瞬间改线路
+            if (manualPicker != null) manualPicker.show();
+            return;
+        }
+        selected = "auto";
         saveSelected(selected);
-        Toast.makeText(this, auto ? "模式: 自动选路" : "模式: 手动(" + selected + ")",
-                Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "模式: 自动选路", Toast.LENGTH_SHORT).show();
         if (tunnelRunning()) {   // 模式切换必须重建内核才生效
             stopService(new Intent(this, VpnTunnel.class));
             try {
@@ -348,10 +450,14 @@ public class MainActivity extends Activity {
         bManual.setBackgroundDrawable(!auto ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
     }
 
-    /** 列表项点击: position 0=自动行; p>=1 => 过滤序列中第 p-1 个可见节点的真实索引。 */
+    /** 列表项点击(主适配器位置): 转成真实节点索引后走核心逻辑。 */
     private void onPickNode(int position) {
-        int nodeIdx = (position == 0) ? -1 : nodeAdapter.nodeIndexOf(position);
-        selected = (position == 0) ? "auto" : ("node-" + nodeIdx);
+        onPickNodeAt(nodeAdapter.nodeIndexOf(position));
+    }
+
+    /** 核心切换逻辑: nodeIdx=-1 => 自动; >=0 => 该真实节点 (弹层与主列表共用)。 */
+    private void onPickNodeAt(int nodeIdx) {
+        selected = (nodeIdx < 0) ? "auto" : ("node-" + nodeIdx);
         saveSelected(selected);
         if (nodeAdapter != null) nodeAdapter.setSelected(selected);
         Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
