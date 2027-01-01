@@ -39,6 +39,9 @@ public class VpnTunnel extends VpnService {
     private ParcelFileDescriptor tun;
     private Process singbox;
     private LocalServerSocket protectServer;
+    /** 必须长期持有: ParcelFileDescriptor 被 GC 回收时会 close() 底层 fd,
+     *  若只剩局部变量, 监听 socket 会在某次 GC 后静默失效(accept 永远 EBADF)。 */
+    private ParcelFileDescriptor protectPfd;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -257,12 +260,12 @@ public class VpnTunnel extends VpnService {
             }
             // adopt 后由 LocalServerSocket 包装, accept 返回的 LocalSocket 才能用
             // getAncillaryFileDescriptors() 收 sing-box 发来的 SCM_RIGHTS fd。
-            ParcelFileDescriptor pfd = ParcelFileDescriptor.adoptFd(fd);
+            protectPfd = ParcelFileDescriptor.adoptFd(fd);
             try {
-                protectServer = new LocalServerSocket(pfd.getFileDescriptor());
+                protectServer = new LocalServerSocket(protectPfd.getFileDescriptor());
             } catch (Exception e) {
                 Log.e(TAG, "protect server wrap failed", e);
-                try { pfd.close(); } catch (Exception ignored) {}
+                try { protectPfd.close(); } catch (Exception ignored) {}
                 return;
             }
             Log.i(TAG, "protect server listening at " + path);
@@ -598,6 +601,13 @@ public class VpnTunnel extends VpnService {
             } catch (Exception ignored) {
             }
             protectServer = null;
+        }
+        if (protectPfd != null) {
+            try {
+                protectPfd.close();
+            } catch (Exception ignored) {
+            }
+            protectPfd = null;
         }
         if (singbox != null) {
             singbox.destroy();
