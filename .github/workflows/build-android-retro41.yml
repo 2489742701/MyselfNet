@@ -177,22 +177,37 @@ jobs:
             sb-toolchain.log
           if-no-files-found: ignore
 
-      - name: Patch local.properties + assembleDebug
+      - name: Patch local.properties + build APK (有签名密钥则出正式包)
+        env:
+          KS_B64: ${{ secrets.RETRO41_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RETRO41_STORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.RETRO41_KEY_ALIAS }}
+          KS_KEYPASS: ${{ secrets.RETRO41_KEY_PASSWORD }}
         run: |
           cd _android/retro41
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/retro41.jks"
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$RUNNER_TEMP/retro41.jks" "$KS_PASS" "$KS_ALIAS" "$KS_KEYPASS" \
+              > keystore.properties
+            TASK=":app:assembleRelease"
+          else
+            TASK=":app:assembleDebug"
+          fi
+          echo "build task: $TASK"
           # gradle wrapper 下载源在国内慢, 直接装 gradle 8.14.3 用系统命令
           curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 \
             -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
           unzip -q /tmp/gradle.zip -d /opt/
           export PATH="/opt/gradle-8.14.3/bin:$PATH"
-          gradle :app:assembleDebug --no-daemon
+          gradle $TASK --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: retro41-apk
-          path: _android/retro41/app/build/outputs/apk/debug/app-debug.apk
+          path: _android/retro41/app/build/outputs/apk/**/*.apk
 
       - name: Release
         if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/android-retro41') }}
@@ -202,4 +217,4 @@ jobs:
           name: "Retro41 v0.2 (${{ github.run_number }}) [android-x86/armv7]"
           prerelease: true
           make_latest: false
-          files: _android/retro41/app/build/outputs/apk/debug/app-debug.apk
+          files: _android/retro41/app/build/outputs/apk/**/*.apk
