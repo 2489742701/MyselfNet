@@ -135,7 +135,17 @@ public class MainActivity extends Activity {
                         .setSSLSocketFactory(tls12Factory());
             }
             int code = conn.getResponseCode();
-            return describe(code);
+            // 真实读取响应体并计量: 大响应/分片问题只能靠"把数据拉回来"暴露
+            long bytesRead = 0;
+            try (java.io.InputStream in = conn.getInputStream()) {
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    bytesRead += n;
+                    if (bytesRead > 3_000_000) break;
+                }
+            }
+            return describe(code) + " · 收到 " + (bytesRead / 1024) + "KB";
         } catch (Exception e) {
             return "失败:" + e.getClass().getSimpleName();
         }
@@ -151,9 +161,11 @@ public class MainActivity extends Activity {
                 String[][] cases = {
                         {"example_http", "http://example.com/"},
                         {"google_204", "https://www.google.com/generate_204"},
-                        {"bing_https", "https://cn.bing.com/"},
-                        // 注: 曾加「本机 SOCKS 对照」case, 因 Java SOCKS 会把代理端口
-                        // (10808) 误当目标端口发出(对 https URL), 结果不可用, 已移除。
+                        {"bing_cn", "https://cn.bing.com/"},
+                        // 对照: 国际版 bing, 区分「CN 站点特有」还是「路径对所有 bing 域生效」
+                        {"bing_intl", "https://www.bing.com/"},
+                        // 对照: 大响应下载(100KB), 判定「分片/大包受损」假设
+                        {"big_download", "https://speed.cloudflare.com/__down?bytes=100000"},
                 };
                 int pass = 0;
                 for (String[] c : cases) {
