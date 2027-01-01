@@ -67,7 +67,20 @@ jobs:
 
       - name: Go ${{ env.GO_VERSION }}
         run: |
-          curl -sL -o go.tgz https://go.dev/dl/go${{ env.GO_VERSION }}.linux-amd64.tar.gz
+          set -e
+          ver="${{ env.GO_VERSION }}"
+          ok=""
+          for url in \
+            "https://go.dev/dl/go${ver}.linux-amd64.tar.gz" \
+            "https://golang.google.cn/dl/go${ver}.linux-amd64.tar.gz" \
+            "https://mirrors.aliyun.com/golang/go${ver}.linux-amd64.tar.gz" \
+            "https://mirrors.ustc.edu.cn/golang/go${ver}.linux-amd64.tar.gz"; do
+            echo "== try $url"
+            if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o go.tgz "$url"; then
+              ok=1; break
+            fi
+          done
+          [ -n "$ok" ] || { echo "all Go mirrors failed"; exit 1; }
           tar -C /usr/local -xzf go.tgz
           echo "/usr/local/go/bin" >> "$GITHUB_PATH"
 
@@ -97,7 +110,8 @@ jobs:
           cd _android/retro41
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           # gradle wrapper 下载源在国内慢, 直接装 gradle 8.14.3 用系统命令
-          curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+          curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 \
+            -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
           unzip -q /tmp/gradle.zip -d /opt/
           export PATH="/opt/gradle-8.14.3/bin:$PATH"
           gradle :app:assembleDebug --no-daemon
