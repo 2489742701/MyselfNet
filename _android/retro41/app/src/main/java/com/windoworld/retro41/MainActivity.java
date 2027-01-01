@@ -144,10 +144,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 回前台即重建界面, 刷新状态胶囊/按钮(4.1 上避免半残的局部刷新)
-        if (getIntent() == null || !getIntent().getBooleanExtra("autotest", false)) {
-            recreate();
-        }
+        // 注意: 这里不能 recreate() —— onResume→recreate→onResume 会无限循环,
+        // 界面将永远停在初始帧。状态刷新交给「连接/断开/切换后主动 recreate」。
     }
 
     @Override
@@ -555,11 +553,13 @@ public class MainActivity extends Activity {
             bg.setColor(C_CARD);
             if (chosen) bg.setStroke(dp(2), C_ACCENT);
             card.setBackgroundDrawable(bg);
+            // ListView 子项必须是 AbsListView.LayoutParams(否则 ClassCastException)
             int m = dp(8);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(m, m / 2, m, m / 2);
+            android.widget.AbsListView.LayoutParams lp =
+                    new android.widget.AbsListView.LayoutParams(
+                            android.widget.AbsListView.LayoutParams.MATCH_PARENT,
+                            android.widget.AbsListView.LayoutParams.WRAP_CONTENT);
+            card.setPadding(m, m / 2, m, m / 2);
             card.setLayoutParams(lp);
             return card;
         }
