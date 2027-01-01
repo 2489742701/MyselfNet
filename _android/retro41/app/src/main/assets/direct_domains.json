@@ -22,7 +22,14 @@
     "gov.cn", "people.com.cn", "xinhuanet.com", "cctv.com", "cnr.cn",
     "eastmoney.com", "10jqka.com.cn", "xueqiu.com", "gridsumdissector.com",
     "cnzz.com", "talkingdata.com", "umeng.com", "jiyan.tech",
-    "shimo.im", "feishu.cn", "larkoffice.com", "dingtalk.com", "alibaba-inc.com"
+    "shimo.im", "feishu.cn", "larkoffice.com", "dingtalk.com", "alibaba-inc.com",
+    "bing.com", "msn.com"
   ],
-  "cidrs": []
+  "cidrs": [],
+  "_hosts_note": "关键域名 -> 国内 CDN IP 钉死。原因: 这些域经境外 DoT 会解析到跨境 Akamai 边缘(如 111.2.133.71/23.33.90.x), 从国内直连超时; 钉国内 CDN(202.89.233.x, 北京电信)后 direct 才能连通。",
+  "hosts": {
+    "cn.bing.com": ["202.89.233.101", "202.89.233.100"],
+    "www.bing.com": ["202.89.233.101", "202.89.233.100"],
+    "china.bing123.com": ["202.89.233.101", "202.89.233.100"]
+  }
 }

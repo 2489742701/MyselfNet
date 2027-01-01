@@ -451,9 +451,42 @@ public class VpnTunnel extends VpnService {
         String fin = ("auto".equals(selected)) ? "auto" : selected;
         if (!fin.startsWith("node-") && !"auto".equals(fin)) fin = "auto";
         sb.append("  \"dns\": {\n");
-        sb.append("    \"servers\": [{\"type\":\"tls\",\"tag\":\"rdns\",")
-          .append("\"server\":\"1.1.1.1\",\"detour\":\"").append(fin).append("\"}],");
-        sb.append("    \"rules\": [], \"final\": \"rdns\"\n");
+        JSONObject dcfg = readDirectConfig();
+        boolean hasHosts = false;
+        if (dcfg != null) {
+            try {
+                JSONObject h = dcfg.getJSONObject("hosts");
+                if (h.length() > 0) hasHosts = true;
+            } catch (Exception ignored) {
+            }
+        }
+        if (hasHosts) {
+            // 关键域名钉国内 CDN IP: 这些域经境外 DoT 会解析到跨境边缘, direct 直连超时。
+            sb.append("    \"servers\": [{\"type\":\"tls\",\"tag\":\"rdns\",")
+              .append("\"server\":\"1.1.1.1\",\"detour\":\"").append(fin).append("\"},")
+              .append("{\"type\":\"hosts\",\"tag\":\"cnhosts\",\"predefined\":{");
+            JSONObject h = dcfg.getJSONObject("hosts");
+            java.util.Iterator<String> it = h.keys();
+            boolean firstEntry = true;
+            while (it.hasNext()) {
+                if (!firstEntry) sb.append(",");
+                firstEntry = false;
+                String dom = it.next();
+                JSONArray ips = h.getJSONArray(dom);
+                sb.append("\"").append(dom).append("\":[");
+                for (int i = 0; i < ips.length(); i++) {
+                    if (i > 0) sb.append(",");
+                    sb.append("\"").append(ips.optString(i)).append("\"");
+                }
+                sb.append("]");
+            }
+            sb.append("}}],\n");
+            sb.append("    \"rules\": [{\"domain_suffix\":[\"bing.com\",\"bing123.com\",\"msn.com\"],\"server\":\"cnhosts\"}],\n");
+        } else {
+            sb.append("    \"servers\": [{\"type\":\"tls\",\"tag\":\"rdns\",")
+              .append("\"server\":\"1.1.1.1\",\"detour\":\"").append(fin).append("\"}],");
+        }
+        sb.append("    \"final\": \"rdns\"\n");
         sb.append("  },\n");
         // JB 上 ip rule 无 per-UID fwmark 规则, auto_detect_interface 必然失败;
         // 防自环完全交给 protect_path。final 决定默认出站(auto=自动选路 / node-i=手动),
@@ -472,18 +505,24 @@ public class VpnTunnel extends VpnService {
         return sb.toString();
     }
 
-    /** 国内直连域名后缀白名单: filesDir 版优先, 否则 assets。 */
-    private JSONArray readDirectDomains() {
+    /** 国内直连配置(域名后缀 + 关键域名钉 IP): filesDir 版优先, 否则 assets。 */
+    private JSONObject readDirectConfig() {
         java.io.File f = new File(getFilesDir(), "direct_domains.json");
         try {
-            if (f.exists()) {
-                JSONObject o = new JSONObject(readTextFile(f));
-                return o.getJSONArray("domains");
-            }
-            JSONObject o = new JSONObject(readAsset("direct_domains.json"));
-            return o.getJSONArray("domains");
+            if (f.exists()) return new JSONObject(readTextFile(f));
+            return new JSONObject(readAsset("direct_domains.json"));
         } catch (Exception e) {
             Log.w(TAG, "direct_domains.json unreadable, whitelist disabled", e);
+            return null;
+        }
+    }
+
+    private JSONArray readDirectDomains() {
+        JSONObject o = readDirectConfig();
+        if (o == null) return new JSONArray();
+        try {
+            return o.getJSONArray("domains");
+        } catch (Exception e) {
             return new JSONArray();
         }
     }
