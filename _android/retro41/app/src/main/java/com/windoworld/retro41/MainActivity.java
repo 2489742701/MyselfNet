@@ -143,6 +143,18 @@ public class MainActivity extends Activity {
         root.addView(tvEmpty, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 软键盘「搜索」键: 收起输入法(4.1 上键盘会挡住底部按钮, 不收就点不到)
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+                return true;
+            }
+            return false;
+        });
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
 
@@ -336,9 +348,10 @@ public class MainActivity extends Activity {
         bManual.setBackgroundDrawable(!auto ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
     }
 
-    /** 列表项点击: position 0=自动行, p>=1 => 节点索引 p-1。 */
+    /** 列表项点击: position 0=自动行; p>=1 => 过滤序列中第 p-1 个可见节点的真实索引。 */
     private void onPickNode(int position) {
-        selected = (position == 0) ? "auto" : ("node-" + (position - 1));
+        int nodeIdx = (position == 0) ? -1 : nodeAdapter.nodeIndexOf(position);
+        selected = (position == 0) ? "auto" : ("node-" + nodeIdx);
         saveSelected(selected);
         if (nodeAdapter != null) nodeAdapter.setSelected(selected);
         Toast.makeText(this, "已选择: " + selected, Toast.LENGTH_SHORT).show();
@@ -357,7 +370,7 @@ public class MainActivity extends Activity {
         }
         // 手动选中后实测该线路一次, 把耗时写回卡片 chip (key=节点索引, 过滤后不串位)
         if (!"auto".equals(selected)) {
-            final int nodeIdx = position - 1;
+            final int idxKey = nodeIdx;
             new Thread(() -> {
                 try {
                     Thread.sleep(6000);                 // 等内核重建/就绪
@@ -366,7 +379,7 @@ public class MainActivity extends Activity {
                 long t0 = android.os.SystemClock.elapsedRealtime();
                 String r = probe("https://www.google.com/generate_204");
                 long ms = android.os.SystemClock.elapsedRealtime() - t0;
-                latencies.put(nodeIdx, r.startsWith("通过") ? ("实测 " + ms + "ms") : "实测失败");
+                latencies.put(idxKey, r.startsWith("通过") ? ("实测 " + ms + "ms") : "实测失败");
                 runOnUiThread(() -> nodeAdapter.notifyDataSetChanged());
             }, "node-speedtest").start();
         }
@@ -523,7 +536,10 @@ public class MainActivity extends Activity {
                     out.close();
                 } catch (Exception ignored) {
                 }
-                text = "自动化 " + pass + "/" + cases.length + "\n" + ui;
+                text = "自动化 " + pass + "/" + cases.length + " · "
+                        + new java.text.SimpleDateFormat("HH:mm:ss",
+                                java.util.Locale.US).format(new java.util.Date())
+                        + "\n" + ui;
             } catch (Exception e) {
                 text = "自动化测试异常: " + e;
             }
@@ -722,6 +738,11 @@ public class MainActivity extends Activity {
         int positionOf(int nodeIdx) {
             int at = idx.indexOf(Integer.valueOf(nodeIdx));
             return at < 0 ? -1 : at + 1;
+        }
+
+        /** 列表位置 -> 真实节点索引(过滤态与全量态通用, 供点击选路使用)。 */
+        int nodeIndexOf(int position) {
+            return idx.get(position - 1);
         }
 
         private String cur = "auto";
