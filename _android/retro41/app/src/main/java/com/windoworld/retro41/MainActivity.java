@@ -101,6 +101,13 @@ public class MainActivity extends Activity {
         list.setAdapter(nodeAdapter);
         list.setDivider(null);
         list.setOnItemClickListener((parent, view, position, id) -> onPickNode(position));
+        // 当前选中的节点行滚动到可见
+        if (selected.startsWith("node-")) {
+            try {
+                list.setSelection(Integer.parseInt(selected.substring(5)) + 1);
+            } catch (Exception ignored) {
+            }
+        }
         root.addView(list, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -346,10 +353,11 @@ public class MainActivity extends Activity {
 
     private void runAutoTest() {
         new Thread(() -> {
-            String text;
-            try {
+        CharSequence text;
+        try {
                 JSONObject report = new JSONObject();
-                StringBuilder ui = new StringBuilder();
+                android.text.SpannableStringBuilder ui =
+                        new android.text.SpannableStringBuilder();
                 String[][] cases = {
                         {"example_http", "http://example.com/"},
                         {"google_204", "https://www.google.com/generate_204"},
@@ -366,9 +374,15 @@ public class MainActivity extends Activity {
                     long t0 = android.os.SystemClock.elapsedRealtime();
                     String r = probe(c[1]);
                     long ms = android.os.SystemClock.elapsedRealtime() - t0;
-                    if (r.startsWith("通过")) pass++;
+                    boolean ok = r.startsWith("通过");
+                    if (ok) pass++;
                     report.put(c[0], r + " (" + ms + "ms)");
+                    // 行级着色: 通过=绿 / 失败=红 / 信息=深灰(4.1 兼容 SpannableString)
+                    int color = ok ? C_OK : (r.startsWith("失败") ? 0xFFD93025 : C_TEXT);
+                    int start = ui.length();
                     ui.append(c[0]).append(": ").append(r).append('\n');
+                    ui.setSpan(new android.text.style.ForegroundColorSpan(color),
+                            start, ui.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 report.put("pass", pass);
                 report.put("total", cases.length);
@@ -385,7 +399,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 text = "自动化测试异常: " + e;
             }
-            final String show = text;
+            final CharSequence show = text;
             runOnUiThread(() -> {
                 TextView tv = findViewById(R.id.tv_result);
                 if (tv != null) tv.setText(show);
