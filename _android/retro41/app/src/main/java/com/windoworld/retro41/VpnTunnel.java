@@ -76,6 +76,7 @@ public class VpnTunnel extends VpnService {
             // 新一轮 FATAL)。同 uid 进程允许互杀, 这里先把 /proc 里 cmdline 带
             // files/singbox 的残留清掉, 保证入站端口可用。
             killStaleSingbox();
+            killStaleTun2socks();
 
             File dir = getFilesDir();
             File sbox = new File(dir, "singbox");
@@ -338,6 +339,32 @@ public class VpnTunnel extends VpnService {
                     int pid = Integer.parseInt(name);
                     android.os.Process.killProcess(pid);
                     Log.i(TAG, "killed stale singbox pid=" + pid);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /**
+     * 清掉残留的 tun2socks 子进程(force-stop/重装后 onDestroy 不执行会只增不减,
+     * 实测积到 8+ 个)。全部是应用同 uid 进程(见 /proc/<pid>/status Uid), 无需 root。
+     */
+    private void killStaleTun2socks() {
+        File[] kids = new File("/proc").listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            String name = k.getName();
+            if (!name.matches("[0-9]+")) continue;
+            try (java.io.FileInputStream in =
+                         new java.io.FileInputStream(new File(k, "cmdline"))) {
+                byte[] buf = new byte[512];
+                int n = in.read(buf);
+                if (n <= 0) continue;
+                String cmd = new String(buf, 0, n, "UTF-8").replace('\0', ' ');
+                if (cmd.contains("files/tun2socks")) {
+                    int pid = Integer.parseInt(name);
+                    android.os.Process.killProcess(pid);
+                    Log.i(TAG, "killed stale tun2socks pid=" + pid);
                 }
             } catch (Exception ignored) {
             }
