@@ -132,11 +132,25 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
+        // 搜索无匹配时的占位提示(独立于列表, 避免出现不可点的空行)
+        final TextView tvEmpty = new TextView(this);
+        tvEmpty.setText("没有匹配的节点");
+        tvEmpty.setTextSize(12);
+        tvEmpty.setTextColor(C_OFF);
+        tvEmpty.setGravity(android.view.Gravity.CENTER);
+        tvEmpty.setPadding(dp(8), dp(10), dp(8), dp(10));
+        tvEmpty.setVisibility(android.view.View.GONE);
+        root.addView(tvEmpty, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
 
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                String q = s == null ? "" : s.toString().trim();
                 nodeAdapter.setQuery(s == null ? "" : s.toString());
+                tvEmpty.setVisibility(q.isEmpty() || nodeAdapter.getCount() > 1
+                        ? android.view.View.GONE : android.view.View.VISIBLE);
                 if (selected.startsWith("node-")) {
                     try {
                         list.setSelection(nodeAdapter.positionOf(
