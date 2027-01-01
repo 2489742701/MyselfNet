@@ -434,8 +434,10 @@ public class VpnTunnel extends VpnService {
         // 避免 urltest 周期性重探测挤占内核资源/带宽拖慢正常转发。
         boolean autoMode = "auto".equals(selected);
         if (autoMode) {
+            // interval 取 1 分钟: 池内单节点会失效(实测整轮 2/9 的案例), 3 分钟太长,
+            // 会让自动选路在坏节点上停留过久; 每分钟一次全池探测的带宽/CPU 开销可忽略。
             sb.append(",\n    {\"type\":\"urltest\",\"tag\":\"auto\",\"url\":\"https://www.gstatic.com/generate_204\",")
-              .append("\"interval\":\"3m\",\"idle_timeout\":\"5m\",\"outbounds\":[");
+              .append("\"interval\":\"1m\",\"idle_timeout\":\"5m\",\"outbounds\":[");
             for (int i = 0; i < tags.size(); i++) {
                 if (i > 0) sb.append(",");
                 sb.append("\"").append(tags.get(i)).append("\"");
