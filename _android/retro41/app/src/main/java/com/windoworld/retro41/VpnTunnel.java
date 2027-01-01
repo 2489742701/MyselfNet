@@ -401,9 +401,8 @@ public class VpnTunnel extends VpnService {
         if (!fin.startsWith("node-") && !"auto".equals(fin)) fin = "auto";
         // DoH 与数据面走同一出口(自动=auto, 手动=node-i): 避免 urltest 未就绪时
         // 解析通道悬空导致 sniff 出的域名无法解析 → TLS 超时。
-        sb.append("    \"servers\": [{\"type\":\"https\",\"tag\":\"rdns\",")
-          .append("\"server\":\"1.1.1.1\",\"path\":\"/dns-query\",\"detour\":\"").append(fin).append("\",")
-          .append("\"tls\":{\"enabled\":true,\"server_name\":\"cloudflare-dns.com\"}}],\n");
+        sb.append("    \"servers\": [{\"type\":\"tls\",\"tag\":\"rdns\",")
+          .append("\"server\":\"1.1.1.1\",\"detour\":\"").append(fin).append("\"}],");
         sb.append("    \"rules\": [], \"final\": \"rdns\"\n");
         sb.append("  },\n");
         // JB 上 ip rule 无 per-UID fwmark 规则, auto_detect_interface 必然失败;

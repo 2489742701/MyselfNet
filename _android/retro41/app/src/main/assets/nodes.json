@@ -4,7 +4,7 @@
   {
    "name": "alvin9999.com节点 [uri4990]",
    "type": "anytls",
-   "server": "ip5.934618.xyz",
+   "server": "62.210.15.193",
    "port": 55001,
    "tags": [
     "H",
@@ -12,6 +12,7 @@
    ],
    "delay_G": 1210,
    "delay_H": 2419,
+   "host": "ip5.934618.xyz",
    "password": "dongtaiwang.com",
    "sni": "ip5.934618.xyz",
    "tls": true
@@ -19,7 +20,7 @@
   {
    "name": "❓未知丨yoyapai.com (4)",
    "type": "vless",
-   "server": "es1.efv.me",
+   "server": "157.228.69.154",
    "port": 443,
    "tags": [
     "H",
@@ -27,6 +28,7 @@
    ],
    "delay_G": 1518,
    "delay_H": 4133,
+   "host": "es1.efv.me",
    "uuid": "a44e64bc-72fb-41e6-97ac-54ab1b97d7b9",
    "sni": "es1.efv.me",
    "tls": true
