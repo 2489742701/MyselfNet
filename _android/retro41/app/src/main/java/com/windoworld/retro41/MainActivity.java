@@ -115,9 +115,21 @@ public class MainActivity extends Activity {
         return "未通过 · 未知状态 (HTTP " + code + ")";
     }
 
-    /** 单站点探测。urlStr 前缀 "socks://" 时改经本机 SOCKS(127.0.0.1:10808, 内核入站)。 */
+    /** 单站点探测。urlStr 前缀 "socks://" 时改经本机 SOCKS; "tlsip://" 走 https://IP/(不发SNI+放宽校验)。 */
     private static String probe(String urlStr) {
         try {
+            if (urlStr.startsWith("tlsip://")) {
+                String ip = urlStr.substring("tlsip://".length());
+                java.net.URL u = new java.net.URL("https://" + ip + "/");
+                javax.net.ssl.HttpsURLConnection c =
+                        (javax.net.ssl.HttpsURLConnection) u.openConnection();
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(12000);
+                c.setSSLSocketFactory(tls12Factory());
+                c.setHostnameVerifier((h, s) -> true);   // 仅测试: 任何 HTTP 应答都算 TLS 握手完成
+                int code = c.getResponseCode();
+                return describe(code) + " · TLS(无SNI)握手完成";
+            }
             boolean viaSocks = urlStr.startsWith("socks://");
             java.net.URL url = new java.net.URL(viaSocks ? urlStr.substring(8) : urlStr);
             java.net.HttpURLConnection conn;
@@ -171,6 +183,9 @@ public class MainActivity extends Activity {
                         // 对照: 同一路径(direct+protect)对不同 CDN IP 的可达性
                         {"raw_ip_baidu", "http://103.235.47.188/"},
                         {"raw_ip_bing", "http://202.89.233.100/"},
+                        // SNI 判别: 直连 IP 的 443(不发 SNI, 放宽域名校验), 任何 HTTP 应答即 TLS 握手完成
+                        {"tls_ip_baidu_nosni", "tlsip://103.235.47.188/"},
+                        {"tls_ip_bing_nosni", "tlsip://202.89.233.100/"},
                 };
                 int pass = 0;
                 for (String[] c : cases) {
