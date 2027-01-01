@@ -39,6 +39,8 @@ public class MainActivity extends Activity {
     private static final int C_LINE = 0xFFE0E0E0;
 
     private NodeAdapter nodeAdapter;
+    /** 手动测速结果: key=列表 position(节点+1), value=显示文本。 */
+    private final java.util.HashMap<Integer, String> latencies = new java.util.HashMap<>();
     private TextView lastPill;
     private Button lastConnBtn;
 
@@ -280,6 +282,21 @@ public class MainActivity extends Activity {
         }
         if (lastPill != null && lastConnBtn != null) {
             refreshPill(lastPill, lastConnBtn);
+        }
+        // 手动选中后实测该线路一次, 把耗时写回卡片 chip
+        if (!"auto".equals(selected)) {
+            final int pos = position;
+            new Thread(() -> {
+                try {
+                    Thread.sleep(6000);                 // 等内核重建/就绪
+                } catch (InterruptedException ignored) {
+                }
+                long t0 = android.os.SystemClock.elapsedRealtime();
+                String r = probe("https://www.google.com/generate_204");
+                long ms = android.os.SystemClock.elapsedRealtime() - t0;
+                latencies.put(pos, r.startsWith("通过") ? ("实测 " + ms + "ms") : "实测失败");
+                runOnUiThread(() -> nodeAdapter.notifyDataSetChanged());
+            }, "node-speedtest").start();
         }
     }
 
@@ -643,19 +660,25 @@ public class MainActivity extends Activity {
             textCol.addView(t2);
             card.addView(textCol, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            // 右侧: 参考延迟 chip / 选中标记
+            // 右侧: 实测延迟(优先) / PC 参考延迟 / 选中标记
             TextView chip = new TextView(parent.getContext());
             String chipText = "";
             if (!isAuto) {
-                try {
-                    Object dg = arr.getJSONObject(p - 1).opt("delay_G");
-                    if (dg != JSONObject.NULL && dg != null) {
-                        chipText = "G " + arr.getJSONObject(p - 1).optInt("delay_G");
+                String measured = latencies.get(p);          // key = 列表 position
+                if (measured != null) {
+                    chipText = measured;
+                } else {
+                    try {
+                        Object dg = arr.getJSONObject(p - 1).opt("delay_G");
+                        if (dg != JSONObject.NULL && dg != null) {
+                            chipText = "G " + arr.getJSONObject(p - 1).optInt("delay_G");
+                        }
+                    } catch (Exception ignored) {
                     }
-                } catch (Exception ignored) {
                 }
             }
-            chip.setText(chosen ? "当前" : chipText);
+            chip.setText(chosen ? ("当前" + (chipText.isEmpty() ? "" : " · " + chipText))
+                    : (chipText.isEmpty() ? "" : chipText));
             chip.setTextSize(11);
             chip.setTextColor(chosen ? Color.WHITE : C_SUB);
             chip.setPadding(dp(8), dp(4), dp(8), dp(4));
