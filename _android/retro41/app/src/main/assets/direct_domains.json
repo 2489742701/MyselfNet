@@ -25,7 +25,11 @@
     "shimo.im", "feishu.cn", "larkoffice.com", "dingtalk.com", "alibaba-inc.com",
     "bing.com", "msn.com"
   ],
-  "cidrs": [],
+  "cidrs": [
+    "202.89.233.0/24",
+    "103.235.46.0/23",
+    "103.235.47.0/24"
+  ],
   "_hosts_note": "关键域名 -> 国内 CDN IP 钉死。原因: 这些域经境外 DoT 会解析到跨境 Akamai 边缘(如 111.2.133.71/23.33.90.x), 从国内直连超时; 钉国内 CDN(202.89.233.x, 北京电信)后 direct 才能连通。",
   "hosts": {
     "cn.bing.com": ["202.89.233.101", "202.89.233.100"],

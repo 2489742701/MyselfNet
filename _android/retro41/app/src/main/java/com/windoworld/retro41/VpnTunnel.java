@@ -497,7 +497,24 @@ public class VpnTunnel extends VpnService {
                 if (i > 0) sb.append(",");
                 sb.append("\"").append(domains.optString(i)).append("\"");
             }
-            sb.append("],\"outbound\":\"direct\"}],\"final\":\"").append(fin).append("\"}\n");
+            sb.append("],\"outbound\":\"direct\"}");
+            // IP 段直连: 不依赖 sniff/DNS, 保证 CDN 目标在域名嗅探失败时也走直连
+            JSONArray cidrs = null;
+            if (dcfg != null) {
+                try {
+                    cidrs = dcfg.getJSONArray("cidrs");
+                } catch (Exception ignored) {
+                }
+            }
+            if (cidrs != null && cidrs.length() > 0) {
+                sb.append(",{\"ip_cidr\":[");
+                for (int i = 0; i < cidrs.length(); i++) {
+                    if (i > 0) sb.append(",");
+                    sb.append("\"").append(cidrs.optString(i)).append("\"");
+                }
+                sb.append("],\"outbound\":\"direct\"}");
+            }
+            sb.append("],\"final\":\"").append(fin).append("\"}\n");
         } else {
             sb.append("  \"route\": {\"final\": \"").append(fin).append("\"}\n");
         }
