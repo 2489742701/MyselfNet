@@ -28,16 +28,17 @@ public class MainActivity extends Activity {
 
     private static final int REQ_VPN = 1;
 
-    // ---- 调色板(与电脑版一致的浅色系; minSdk16 用代码着色) ----
-    private static final int C_BG = 0xFFF5F6F7;
-    private static final int C_BAR = 0xFF202124;
-    private static final int C_CARD = 0xFFFFFFFF;
-    private static final int C_TEXT = 0xFF202124;
-    private static final int C_SUB = 0xFF5F6368;
-    private static final int C_ACCENT = 0xFF1A73E8;
-    private static final int C_OK = 0xFF188038;
-    private static final int C_OFF = 0xFF9AA0A6;
-    private static final int C_LINE = 0xFFE0E0E0;
+    // ---- 调色板: 与电脑版「世界之窗」布偶猫/咖啡豆主题同源 (minSdk16 代码着色) ----
+    private static final int C_BG = 0xFFF3ECE4;      // 奶油底
+    private static final int C_CARD = 0xFFFFFBF7;     // 卡片
+    private static final int C_TEXT = 0xFF4A3728;     // 主文字
+    private static final int C_SUB = 0xFF8F7A68;      // 次文字
+    private static final int C_ACCENT = 0xFF8B5E3C;   // 主色(咖啡)
+    private static final int C_OK = 0xFF5B8C5A;       // 绿
+    private static final int C_OFF = 0xFF9C8A76;      // 灰(未连接/次要, 与奶油底拉开对比)
+    private static final int C_LINE = 0xFFE8DDD2;     // 分隔线
+    private static final int C_WARN = 0xFFD98A4E;
+    private static final int C_ERR = 0xFFC85A53;
 
     private NodeAdapter nodeAdapter;
     /** 手动测速结果: key=列表 position(节点+1), value=显示文本。 */
@@ -64,11 +65,27 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        // ---------- 顶栏 (浅色, 去掉旧版深色条) ----------
+        // ---------- 顶栏 (浅色, 去掉旧版深色条; 左侧布偶猫 logo 与电脑版同源) ----------
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(C_BG);          // 与页面同底色, 不再是黑条
-        bar.setPadding(dp(20), dp(12), dp(16), dp(4));
+        bar.setPadding(dp(18), dp(10), dp(16), dp(4));
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        java.io.InputStream logoIn = null;
+        try {
+            logoIn = getAssets().open("cat.png");
+            logo.setImageBitmap(android.graphics.BitmapFactory.decodeStream(logoIn));
+        } catch (Exception ignored) {
+        } finally {
+            if (logoIn != null) {
+                try { logoIn.close(); } catch (Exception ignored) { }
+            }
+        }
+        int lg = dp(30);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(lg, lg);
+        llp.gravity = android.view.Gravity.CENTER_VERTICAL;
+        llp.rightMargin = dp(10);
+        bar.addView(logo, llp);
         final TextView pill = new TextView(this);
         pill.setText("未连接");
         pill.setTextSize(12);
