@@ -161,6 +161,8 @@ public class MainActivity extends Activity {
                 String[][] cases = {
                         {"example_http", "http://example.com/"},
                         {"google_204", "https://www.google.com/generate_204"},
+                        // 白名单验证: 国内站应直连(不经节点)
+                        {"baidu_cn", "https://www.baidu.com/"},
                         {"bing_cn", "https://cn.bing.com/"},
                         // 对照: 国际版 bing, 区分「CN 站点特有」还是「路径对所有 bing 域生效」
                         {"bing_intl", "https://www.bing.com/"},

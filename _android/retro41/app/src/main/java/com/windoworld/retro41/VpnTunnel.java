@@ -439,22 +439,53 @@ public class VpnTunnel extends VpnService {
             }
             sb.append("]}");
         }
+        // ---- 国内直连白名单(与电脑版一致的分流): 命中域名后缀 -> direct 物理网络 ----
+        // direct 出站同样挂 protect_path, 否则其拨号会被全局 VPN 接管形成自环。
+        JSONArray domains = readDirectDomains();
+        if (domains.length() > 0) {
+            sb.append(",{\"tag\":\"direct\",\"type\":\"direct\",\"protect_path\":\"")
+              .append(new File(getFilesDir(), "protect.sock").getAbsolutePath()).append("\"}");
+        }
         sb.append("\n  ],\n");
-        // DoH 上游: IP 直指(免二次解析), 经 auto(urltest 最优节点)出站, 受各节点 protect 保护。
-        sb.append("  \"dns\": {\n");
+        // DoT 上游: IP 直指(免二次解析), 与数据面同出口, 受各节点 protect 保护。
         String fin = ("auto".equals(selected)) ? "auto" : selected;
         if (!fin.startsWith("node-") && !"auto".equals(fin)) fin = "auto";
-        // DoH 与数据面走同一出口(自动=auto, 手动=node-i): 避免 urltest 未就绪时
-        // 解析通道悬空导致 sniff 出的域名无法解析 → TLS 超时。
+        sb.append("  \"dns\": {\n");
         sb.append("    \"servers\": [{\"type\":\"tls\",\"tag\":\"rdns\",")
           .append("\"server\":\"1.1.1.1\",\"detour\":\"").append(fin).append("\"}],");
         sb.append("    \"rules\": [], \"final\": \"rdns\"\n");
         sb.append("  },\n");
         // JB 上 ip rule 无 per-UID fwmark 规则, auto_detect_interface 必然失败;
-        // 防自环完全交给 protect_path。final 决定默认出站(auto=自动选路 / node-i=手动)。
-        sb.append("  \"route\": {\"final\": \"").append(fin).append("\"}\n");
+        // 防自环完全交给 protect_path。final 决定默认出站(auto=自动选路 / node-i=手动),
+        // rules 先判「国内域名 -> direct」, 其余落到 final。
+        if (domains.length() > 0) {
+            sb.append("  \"route\": {\"rules\":[{\"domain_suffix\":[");
+            for (int i = 0; i < domains.length(); i++) {
+                if (i > 0) sb.append(",");
+                sb.append("\"").append(domains.optString(i)).append("\"");
+            }
+            sb.append("],\"outbound\":\"direct\"}],\"final\":\"").append(fin).append("\"}\n");
+        } else {
+            sb.append("  \"route\": {\"final\": \"").append(fin).append("\"}\n");
+        }
         sb.append("}\n");
         return sb.toString();
+    }
+
+    /** 国内直连域名后缀白名单: filesDir 版优先, 否则 assets。 */
+    private JSONArray readDirectDomains() {
+        java.io.File f = new File(getFilesDir(), "direct_domains.json");
+        try {
+            if (f.exists()) {
+                JSONObject o = new JSONObject(readTextFile(f));
+                return o.getJSONArray("domains");
+            }
+            JSONObject o = new JSONObject(readAsset("direct_domains.json"));
+            return o.getJSONArray("domains");
+        } catch (Exception e) {
+            Log.w(TAG, "direct_domains.json unreadable, whitelist disabled", e);
+            return new JSONArray();
+        }
     }
 
     /** 按类型把节点 JSON 拼成 sing-box 出站字段(通用 walker, 不按游戏域硬编码)。 */

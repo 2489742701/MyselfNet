@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "note": "国内直连白名单(域名后缀): 命中的目标走 direct 物理网络直连, 其余走节点。知识在数据不在代码; 用户可用同名文件放到 filesDir 覆盖。CIDR 段后续可加(geosite/APNIC), 目前以域名为主。",
+  "domains": [
+    "baidu.com", "bdstatic.com", "bcebos.com", "qq.com", "qpic.cn", "gtimg.cn",
+    "tencent.com", "weixin.com", "wx.qq.com", "qcloud.com", "myqcloud.com",
+    "alipay.com", "taobao.com", "tmall.com", "alibaba.com", "aliyun.com",
+    "1688.com", "aliexpress.cn", "jd.com", "jd.hk", "pinduoduo.com", "yangkeduo.com",
+    "bilibili.com", "biliapi.net", "bilivideo.com", "biliimg.com", "acfun.cn",
+    "douyin.com", "bytedance.com", "toutiao.com", "toutiaocdn.com", "kuaishou.com",
+    "zhihu.com", "zhimg.com", "sina.com.cn", "sina.cn", "weibo.com", "weibo.cn",
+    "sohu.com", "163.com", "126.com", "netease.com", "qiyi.com", "iqiyi.com",
+    "youku.com", "douban.com", "douyu.com", "huya.com", "sogou.com", "so.com",
+    "csdn.net", "csdnimg.cn", "oschina.net", "gitee.com", "juejin.cn",
+    "xiaomi.com", "mi.com", "miui.com", "himiami.com", "huawei.com", "vmall.com",
+    "oppo.com", "vivo.com.cn", "oneplus.cn", "realme.com", "meizu.com",
+    "meituan.com", "dianping.com", "sankuai.com", "ele.me", "imooc.com",
+    "zhaopin.com", "51job.com", "liepin.com", "bosszhipin.com",
+    "ctrip.com", "qunar.com", "12306.cn", "chinahr.com", "ganji.com", "58.com",
+    "fang.com", "lianjia.com", "anjuke.com", "dangdang.com", "vip.com",
+    "smzdm.com", "coolapk.com", "duokan.com", "mihoyo.com", "miyoushe.com",
+    "gov.cn", "people.com.cn", "xinhuanet.com", "cctv.com", "cnr.cn",
+    "eastmoney.com", "10jqka.com.cn", "xueqiu.com", "gridsumdissector.com",
+    "cnzz.com", "talkingdata.com", "umeng.com", "jiyan.tech",
+    "shimo.im", "feishu.cn", "larkoffice.com", "dingtalk.com", "alibaba-inc.com"
+  ],
+  "cidrs": []
+}
