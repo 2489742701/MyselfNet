@@ -49,8 +49,13 @@ jobs:
             yes | "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" --licenses
             "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
               "platforms;android-27" "build-tools;27.0.3" \
-              "ndk;r21d"
+              "ndk;21.4.7075529"
             echo "SDK_MANAGER_EXIT=$?"
+            # 显式校验关键组件真实存在(防止被退出码掩盖的静默失败)
+            for d in "platforms/android-27" "build-tools/27.0.3" "ndk/21.4.7075529"; do
+              if [ ! -d "$HOME/android-sdk/$d" ]; then echo "MISSING COMPONENT: $d"; exit 1; fi
+            done
+            echo "components verified"
           } 2>&1 | tee "$GITHUB_WORKSPACE/sdk-install.log"
           rc=${PIPESTATUS[0]}
           echo "---- tail of sdk-install.log ----"
@@ -112,7 +117,9 @@ jobs:
           CGO_ENABLED: '1'
         run: |
           set +e
-          export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
+          # r21d == 21.4.7075529; 新 sdkmanager 只认版本号目录名, 兼容两种
+          export ANDROID_NDK="$ANDROID_HOME/ndk/21.4.7075529"
+          [ -d "$ANDROID_NDK" ] || export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
           BIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           {
             echo "== NDK dir: $ANDROID_NDK"
