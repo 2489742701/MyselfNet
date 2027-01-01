@@ -17,7 +17,9 @@ public class AutoTestReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (!ACTION_RUN_TEST.equals(intent.getAction())) return;
         Intent a = new Intent(context, MainActivity.class);
-        a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         a.putExtra("autotest", true);
         context.startActivity(a);
     }

@@ -94,6 +94,27 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // 广播复用已存在的 Activity 实例时走这里(FLAG_SINGLE_TOP)
+        if (intent != null && intent.getBooleanExtra("autotest", false)) {
+            setIntent(intent);
+            runAutoTest();
+        }
+    }
+
+    /** 状态码翻译成人话(界面/报告不直接甩数字)。 */
+    private static String describe(int code) {
+        if (code == 200) return "通过 · 页面正常取回 (HTTP 200)";
+        if (code == 204) return "通过 · 连通性探测成功, 服务端按约定返回空内容 (HTTP 204)";
+        if (code >= 200 && code < 300) return "通过 · 成功 (HTTP " + code + ")";
+        if (code >= 300 && code < 400) return "通过 · 跳转跟随 (HTTP " + code + ")";
+        if (code >= 400 && code < 500) return "未通过 · 对端拒绝 (HTTP " + code + ")";
+        if (code >= 500) return "未通过 · 源站错误 (HTTP " + code + ")";
+        return "未通过 · 未知状态 (HTTP " + code + ")";
+    }
+
     /** 单站点探测。urlStr 前缀 "socks://" 时改经本机 SOCKS(127.0.0.1:10808, 内核入站)。 */
     private static String probe(String urlStr) {
         try {
@@ -114,7 +135,7 @@ public class MainActivity extends Activity {
                         .setSSLSocketFactory(tls12Factory());
             }
             int code = conn.getResponseCode();
-            return "HTTP " + code;
+            return describe(code);
         } catch (Exception e) {
             return "失败:" + e.getClass().getSimpleName();
         }
@@ -139,7 +160,7 @@ public class MainActivity extends Activity {
                     long t0 = android.os.SystemClock.elapsedRealtime();
                     String r = probe(c[1]);
                     long ms = android.os.SystemClock.elapsedRealtime() - t0;
-                    if (r.startsWith("HTTP ")) pass++;
+                    if (r.startsWith("通过")) pass++;
                     report.put(c[0], r + " (" + ms + "ms)");
                     ui.append(c[0]).append(": ").append(r).append(" (").append(ms).append("ms)\n");
                 }
