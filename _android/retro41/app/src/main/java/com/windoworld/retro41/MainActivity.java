@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.net.VpnService;
 import android.os.Bundle;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -100,18 +101,53 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return;
         }
+        // 搜索框: 按名称/地址/类型过滤下方卡片(自动行始终保留)
+        final EditText search = new EditText(this);
+        search.setHint("搜索节点…");
+        search.setSingleLine(true);
+        search.setTextSize(13);
+        search.setTextColor(C_TEXT);
+        search.setHintTextColor(C_OFF);
+        search.setPadding(dp(12), dp(8), dp(12), dp(8));
+        android.graphics.drawable.GradientDrawable sBg =
+                new android.graphics.drawable.GradientDrawable();
+        sBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        sBg.setCornerRadius(dp(8));
+        sBg.setColor(C_CARD);
+        sBg.setStroke(dp(1), C_LINE);
+        search.setBackgroundDrawable(sBg);
+        root.addView(search, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         final ListView list = new ListView(this);
         nodeAdapter = new NodeAdapter(nodesRef);
         list.setAdapter(nodeAdapter);
         list.setDivider(null);
         list.setOnItemClickListener((parent, view, position, id) -> onPickNode(position));
-        // 当前选中的节点行滚动到可见
+        // 当前选中的节点行滚动到可见(考虑过滤后的位置)
         if (selected.startsWith("node-")) {
             try {
-                list.setSelection(Integer.parseInt(selected.substring(5)) + 1);
+                int idx = Integer.parseInt(selected.substring(5));
+                list.setSelection(nodeAdapter.positionOf(idx));
             } catch (Exception ignored) {
             }
         }
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                nodeAdapter.setQuery(s == null ? "" : s.toString());
+                if (selected.startsWith("node-")) {
+                    try {
+                        list.setSelection(nodeAdapter.positionOf(
+                                Integer.parseInt(selected.substring(5))));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
         root.addView(list, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -305,9 +341,9 @@ public class MainActivity extends Activity {
         if (lastPill != null && lastConnBtn != null) {
             refreshPill(lastPill, lastConnBtn);
         }
-        // 手动选中后实测该线路一次, 把耗时写回卡片 chip
+        // 手动选中后实测该线路一次, 把耗时写回卡片 chip (key=节点索引, 过滤后不串位)
         if (!"auto".equals(selected)) {
-            final int pos = position;
+            final int nodeIdx = position - 1;
             new Thread(() -> {
                 try {
                     Thread.sleep(6000);                 // 等内核重建/就绪
@@ -316,7 +352,7 @@ public class MainActivity extends Activity {
                 long t0 = android.os.SystemClock.elapsedRealtime();
                 String r = probe("https://www.google.com/generate_204");
                 long ms = android.os.SystemClock.elapsedRealtime() - t0;
-                latencies.put(pos, r.startsWith("通过") ? ("实测 " + ms + "ms") : "实测失败");
+                latencies.put(nodeIdx, r.startsWith("通过") ? ("实测 " + ms + "ms") : "实测失败");
                 runOnUiThread(() -> nodeAdapter.notifyDataSetChanged());
             }, "node-speedtest").start();
         }
@@ -627,14 +663,56 @@ public class MainActivity extends Activity {
     /** 节点列表适配器: 每行一张圆角卡(名称 + 类型/地址/参考延迟), 选中态描边强调色。 */
     private final class NodeAdapter extends android.widget.BaseAdapter {
         private final JSONArray arr;
+        /** 过滤后的可见节点索引序列(不含自动行)。 */
+        private final java.util.ArrayList<Integer> idx = new java.util.ArrayList<>();
 
-        NodeAdapter(JSONArray a) { this.arr = a; }
+        NodeAdapter(JSONArray a) {
+            this.arr = a;
+            resetIdx();
+        }
+
+        private void resetIdx() {
+            idx.clear();
+            for (int i = 0; i < arr.length(); i++) idx.add(i);
+        }
 
         void setSelected(String sel) { this.cur = sel; notifyDataSetChanged(); }
 
+        /** 搜索过滤: 空串=全量; 匹配名称/server/type/tags(大小写不敏感)。 */
+        void setQuery(String q) {
+            String k = q == null ? "" : q.trim().toLowerCase();
+            idx.clear();
+            if (k.isEmpty()) {
+                resetIdx();
+            } else {
+                for (int i = 0; i < arr.length(); i++) {
+                    try {
+                        JSONObject o = arr.getJSONObject(i);
+                        StringBuilder hay = new StringBuilder();
+                        hay.append(o.optString("name")).append(' ')
+                                .append(o.optString("server")).append(':')
+                                .append(o.optString("port")).append(' ')
+                                .append(o.optString("type")).append(' ');
+                        if (o.optJSONArray("tags") != null) {
+                            hay.append(o.optJSONArray("tags").toString());
+                        }
+                        if (hay.toString().toLowerCase().contains(k)) idx.add(i);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            notifyDataSetChanged();
+        }
+
+        /** 节点索引 -> 列表位置(含自动行; 被过滤掉返回 -1)。 */
+        int positionOf(int nodeIdx) {
+            int at = idx.indexOf(Integer.valueOf(nodeIdx));
+            return at < 0 ? -1 : at + 1;
+        }
+
         private String cur = "auto";
 
-        @Override public int getCount() { return arr.length() + 1; }   // 第 0 行=自动行
+        @Override public int getCount() { return idx.size() + 1; }   // 第 0 行=自动行
 
         @Override public Object getItem(int p) { return null; }
 
@@ -646,7 +724,8 @@ public class MainActivity extends Activity {
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(android.view.Gravity.CENTER_VERTICAL);
             boolean isAuto = (p == 0);
-            boolean chosen = isAuto ? "auto".equals(cur) : cur.equals("node-" + (p - 1));
+            int nodeIdx = isAuto ? -1 : idx.get(p - 1);
+            boolean chosen = isAuto ? "auto".equals(cur) : cur.equals("node-" + nodeIdx);
             TextView t1 = new TextView(parent.getContext());
             TextView t2 = new TextView(parent.getContext());
             String name, sub;
@@ -655,7 +734,7 @@ public class MainActivity extends Activity {
                 sub = "sing-box urltest · 每 3 分钟全池探测取最快";
             } else {
                 try {
-                    JSONObject o = arr.getJSONObject(p - 1);
+                    JSONObject o = arr.getJSONObject(nodeIdx);
                     name = sanitize(o.optString("name"));
                     StringBuilder d = new StringBuilder();
                     d.append(o.optString("type")).append(' ').append(o.optString("server"))
@@ -665,7 +744,7 @@ public class MainActivity extends Activity {
                     }
                     sub = d.toString();
                 } catch (Exception e) {
-                    name = "#" + (p - 1);
+                    name = "#" + nodeIdx;
                     sub = "-";
                 }
             }
@@ -682,18 +761,18 @@ public class MainActivity extends Activity {
             textCol.addView(t2);
             card.addView(textCol, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            // 右侧: 实测延迟(优先) / PC 参考延迟 / 选中标记
+            // 右侧: 实测延迟(优先) / PC 参考延迟 / 选中标记 (key=节点索引)
             TextView chip = new TextView(parent.getContext());
             String chipText = "";
             if (!isAuto) {
-                String measured = latencies.get(p);          // key = 列表 position
+                String measured = latencies.get(nodeIdx);
                 if (measured != null) {
                     chipText = measured;
                 } else {
                     try {
-                        Object dg = arr.getJSONObject(p - 1).opt("delay_G");
+                        Object dg = arr.getJSONObject(nodeIdx).opt("delay_G");
                         if (dg != JSONObject.NULL && dg != null) {
-                            chipText = "G " + arr.getJSONObject(p - 1).optInt("delay_G");
+                            chipText = "G " + arr.getJSONObject(nodeIdx).optInt("delay_G");
                         }
                     } catch (Exception ignored) {
                     }
