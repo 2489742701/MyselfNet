@@ -1,0 +1,248 @@
+name: build-android-kernel-upgrade (sing-box 1.14)
+
+# Retro41 (Android 4.1/4.4 全局 VPN PoC) 的云端构建:
+#   sing-box v1.12.14(android, Go1.23.4+NDK r21d) + tun2socks(仓库内 assets) -> APK
+# 实验线: 与主线并存, sing-box 升级到 1.14.x (更安全/更新的 TLS), 只在 retro41-kernel-1.14 分支构建。
+
+on:
+  push:
+    branches: [retro41-kernel-1.14]
+    paths:
+      - '_android/retro41/**'
+      - '.github/workflows/build-android-kernel-upgrade.yml'
+            - '_android/retro41/**'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'release tag 后缀(默认 run 号)'
+        required: false
+        default: ''
+
+env:
+  SING_BOX_TAG: v1.14.13
+  GO_VERSION: '1.23.4'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            _android/retro41
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK (platform-27, build-tools 27.0.3, ndk r21d)
+        run: |
+          set +e
+          {
+            sudo apt-get update -qq && sudo apt-get install -y -qq unzip zip curl python3
+            mkdir -p "$HOME/android-sdk/cmdline-tools"
+            curl -sL -o cmdl.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q cmdl.zip -d "$HOME/android-sdk/cmdline-tools/"
+            mkdir -p "$HOME/android-sdk/cmdline-tools/latest"
+            mv "$HOME/android-sdk/cmdline-tools/cmdline-tools/"* "$HOME/android-sdk/cmdline-tools/latest/" 2>/dev/null || true
+            yes | "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" --licenses
+            "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-27" "build-tools;27.0.3" \
+              "ndk;21.4.7075529"
+            echo "SDK_MANAGER_EXIT=$?"
+            # 显式校验关键组件真实存在(防止被退出码掩盖的静默失败)
+            for d in "platforms/android-27" "build-tools/27.0.3" "ndk/21.4.7075529"; do
+              if [ ! -d "$HOME/android-sdk/$d" ]; then echo "MISSING COMPONENT: $d"; exit 1; fi
+            done
+            echo "components verified"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sdk-install.log"
+          rc=${PIPESTATUS[0]}
+          echo "---- tail of sdk-install.log ----"
+          tail -40 "$GITHUB_WORKSPACE/sdk-install.log"
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          exit $rc
+      - name: Upload SDK install log on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-install-log
+          path: sdk-install.log
+          if-no-files-found: ignore
+
+      - name: Go ${{ env.GO_VERSION }} (setup-go)
+        id: setupgo
+        continue-on-error: true
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Go ${{ env.GO_VERSION }} (mirror fallback)
+        if: steps.setupgo.outcome != 'success'
+        run: |
+          set +e
+          ver="${{ env.GO_VERSION }}"
+          {
+            ok=""
+            for url in \
+              "https://go.dev/dl/go${ver}.linux-amd64.tar.gz" \
+              "https://golang.google.cn/dl/go${ver}.linux-amd64.tar.gz" \
+              "https://mirrors.aliyun.com/golang/go${ver}.linux-amd64.tar.gz" \
+              "https://mirrors.ustc.edu.cn/golang/go${ver}.linux-amd64.tar.gz"; do
+              echo "== try $url"
+              if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o go.tgz "$url"; then
+                ok=1; break
+              fi
+            done
+            [ -n "$ok" ] || { echo "all Go mirrors failed"; exit 1; }
+            tar -C /usr/local -xzf go.tgz
+            echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+            go version
+          } 2>&1 | tee "$GITHUB_WORKSPACE/go-install.log"
+          rc=${PIPESTATUS[0]}
+          tail -20 "$GITHUB_WORKSPACE/go-install.log"
+          exit $rc
+
+      - name: Upload Go install log on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-install-log
+          path: go-install.log
+          if-no-files-found: ignore
+
+      - name: Build sing-box ${{ env.SING_BOX_TAG }} (android x86 + armv7)
+        env:
+          GOPROXY: https://goproxy.cn,direct
+          CGO_ENABLED: '1'
+        run: |
+          set +e
+          # r21d == 21.4.7075529; 新 sdkmanager 只认版本号目录名, 兼容两种
+          export ANDROID_NDK="$ANDROID_HOME/ndk/21.4.7075529"
+          [ -d "$ANDROID_NDK" ] || export ANDROID_NDK="$ANDROID_HOME/ndk/r21d"
+          BIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          # 注意: 用 `> file`(重定向到文件)而不是 `| tee` —— 管道会开子 shell,
+          # 块内的 CCX86/CCARM 赋值不会带出来(曾导致 "no usable NDK clang" 误报)。
+          {
+            echo "== NDK dir: $ANDROID_NDK"
+            ls "$ANDROID_NDK"
+            echo "== toolchains bin (android*-clang):"
+            ls "$BIN" | grep -- '-clang' || echo "(no clang found)"
+            CCX86=$(ls "$BIN"/i686-linux-android*-clang 2>/dev/null | head -1)
+            CCARM=$(ls "$BIN"/armv7a-linux-androideabi*-clang 2>/dev/null | head -1)
+            echo "CCX86=$CCX86"
+            echo "CCARM=$CCARM"
+          } > "$GITHUB_WORKSPACE/sb-toolchain.log" 2>&1
+          export CCX86 CCARM
+          cat "$GITHUB_WORKSPACE/sb-toolchain.log"
+          [ -n "$CCX86" ] && [ -n "$CCARM" ] || { echo "no usable NDK clang"; exit 1; }
+          {
+            ok=""
+            for url in \
+              "https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz" \
+              "https://codeload.github.com/SagerNet/sing-box/tar.gz/refs/tags/${{ env.SING_BOX_TAG }}" \
+              "https://ghproxy.net/https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz" \
+              "https://mirror.ghproxy.com/https://github.com/SagerNet/sing-box/archive/refs/tags/${{ env.SING_BOX_TAG }}.tar.gz"; do
+              echo "== try $url"
+              if curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 -o sb.tgz "$url"; then ok=1; break; fi
+            done
+            [ -n "$ok" ] || { echo "all sing-box sources failed"; exit 1; }
+          } > "$GITHUB_WORKSPACE/sb-src.log" 2>&1
+          rc=$?
+          tail -10 "$GITHUB_WORKSPACE/sb-src.log"
+          [ $rc -ne 0 ] && exit $rc
+          set -e
+          mkdir -p sb && tar xzf sb.tgz -C sb --strip-components=1
+          cd sb
+          mkdir -p ../out
+          set -o pipefail
+          {
+            GOOS=android GOARCH=386  CGO_ENABLED=1 CC="$CCX86" \
+              go build -trimpath -ldflags "-extld=$CCX86" -o ../out/singbox_x86 ./cmd/sing-box
+            GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC="$CCARM" \
+              go build -trimpath -ldflags "-extld=$CCARM" -o ../out/singbox_armv7 ./cmd/sing-box
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sb-build.log"
+          cd ..
+          cp out/singbox_x86   _android/retro41/app/src/main/assets/singbox_x86
+          cp out/singbox_armv7 _android/retro41/app/src/main/assets/singbox_armv7
+
+      - name: Upload sing-box build logs on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sb-build-logs
+          path: |
+            sb-src.log
+            sb-build.log
+            sb-toolchain.log
+          if-no-files-found: ignore
+
+      - name: Patch local.properties + build APK (有签名密钥则出正式包)
+        env:
+          KS_B64: ${{ secrets.RETRO41_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RETRO41_STORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.RETRO41_KEY_ALIAS }}
+          KS_KEYPASS: ${{ secrets.RETRO41_KEY_PASSWORD }}
+        run: |
+          cd _android/retro41
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/retro41.jks"
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$RUNNER_TEMP/retro41.jks" "$KS_PASS" "$KS_ALIAS" "$KS_KEYPASS" \
+              > keystore.properties
+            TASK=":app:assembleRelease"
+          else
+            TASK=":app:assembleDebug"
+          fi
+          echo "build task: $TASK"
+          # gradle wrapper 下载源在国内慢, 直接装 gradle 8.14.3 用系统命令
+          curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 \
+            -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+          unzip -q /tmp/gradle.zip -d /opt/
+          export PATH="/opt/gradle-8.14.3/bin:$PATH"
+          gradle $TASK --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro41-apk
+          path: _android/retro41/app/build/outputs/apk/**/*.apk
+
+      - name: Release
+        if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/retro41-kernel-1.14') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: retro41-${{ inputs.tag || github.run_number }}
+          name: "Retro41 v0.2 (${{ github.run_number }}) [android-x86/armv7]"
+          prerelease: true
+          make_latest: false
+          files: _android/retro41/app/build/outputs/apk/**/*.apk
+
+      - name: 回写 release_channel.json (供 App 内「检查更新」)
+        if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/retro41-kernel-1.14') }}
+        env:
+          TAG: retro41-${{ inputs.tag || github.run_number }}
+        run: |
+          cd _android/retro41
+          python3 - <<'PY'
+          import json, os
+          tag = os.environ["TAG"]
+          url = f"https://github.com/2489742701/MyselfNet/releases/tag/{tag}"
+          p = "app/src/main/assets/release_channel.json"
+          cfg = json.load(open(p, encoding="utf-8"))
+          if cfg.get("latest_tag") != tag or cfg.get("latest_url") != url:
+              cfg["latest_tag"] = tag
+              cfg["latest_url"] = url
+              with open(p, "w", encoding="utf-8") as f:
+                  json.dump(cfg, f, ensure_ascii=False, indent=2)
+                  f.write("\n")
+          print("channel latest:", cfg.get("latest_tag"))
+          PY
+          if git diff --quiet -- app/src/main/assets/release_channel.json; then echo "no change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41899892+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/release_channel.json
+          git commit -m "chore(retro41): bump release_channel -> ${TAG}"
+          git push origin HEAD:retro41-kernel-1.14
