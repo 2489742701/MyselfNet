@@ -10,7 +10,6 @@ on:
     paths:
       - '_android/retro41/**'
       - '.github/workflows/build-android-kernel-upgrade.yml'
-            - '_android/retro41/**'
   workflow_dispatch:
     inputs:
       tag:
