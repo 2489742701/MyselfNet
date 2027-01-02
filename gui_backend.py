@@ -1711,16 +1711,26 @@ class Backend:
             if not core_running():
                 _live = [r for r in self._load_results() if r.get("ok")]
                 _proxies = load_proxies()
-                if _live and _proxies:
+                if _proxies:
                     _names = [p["name"] for p in _proxies]
-                    _best, _pid = _pt.resolve_start_route(_names)
+                    if _live:
+                        _best, _pid = _pt.resolve_start_route(_names)
+                        _why = "旧节点中已有可用线路"
+                    else:
+                        # 冷启动 (没有可用测速结果): 也先随便挂一个(优先上次用的线路),
+                        # 让前台立刻能上网; 全量测速在后台继续, 完成后自动换最优。
+                        _st = load_state()
+                        _prev = str(_st.get("route") or "")
+                        _best = _prev if _prev in _names else _names[0]
+                        _pid = None
+                        _why = "冷启动: 先挂可用节点保证前台可上网"
                     _best = _best or _names[0]
                     with CORE_LOCK:
                         _okm = ensure_mounted_full(_proxies, _best, pend_id=_pid,
                                                    log_fn=self._log)
                     if _okm:
                         self.live_route = _best
-                        self._log(f"✓ 旧节点中已有可用线路, 先行挂载: {_best[:44]}")
+                        self._log(f"✓ {_why}: {_best[:44]}")
         except Exception as e:
             self._log(f"(先行挂载跳过: {type(e).__name__}: {e})")
         has_nodes = any(r.get("ok") for r in self._load_results())
