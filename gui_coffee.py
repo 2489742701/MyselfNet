@@ -1321,8 +1321,8 @@ class CoffeeWindow(QWidget):
             f"QProgressBar {{ background: {self.theme['bg_soft']}; border: none; border-radius: 2px; }}"
             f"QProgressBar::chunk {{ background: {self.theme['primary']}; border-radius: 2px; }}")
         self.prog.hide()
-        layout.addSpacing(16)
-        layout.addWidget(self.prog, alignment=Qt.AlignHCenter)
+        # 进度条不再单独占一行: 移到「上下行」那一行内(↓与↑之间),
+        # 这样"加载中/测速中"的进度指示就落在网速数据的位置上。
         layout.addStretch(1)
 
         # 两个辅按钮: 全局代理 & 拉取测速
@@ -1343,6 +1343,8 @@ class CoffeeWindow(QWidget):
         layout.addSpacing(10)
 
         # 实时网速行 (参考稿 traffic-row): 核心在线才显示; ↓ 下行=绿 / ↑ 上行=橘
+        # 中间夹「测速/加载进度条」(正在获取 x% / 测速 x%) —— 与用户口径一致:
+        # 加载指示就放在上下行这个位置。
         traffic = QHBoxLayout()
         traffic.setSpacing(12)
         self.lbl_traffic_down = QLabel("↓ 0 KB/s")
@@ -1352,10 +1354,12 @@ class CoffeeWindow(QWidget):
         self.lbl_traffic_up.setStyleSheet(f"color: {self.theme['accent_warn']}; {tsub}")
         traffic.addStretch(1)
         traffic.addWidget(self.lbl_traffic_down)
+        traffic.addWidget(self.prog)
         traffic.addWidget(self.lbl_traffic_up)
         traffic.addStretch(1)
         self.lbl_traffic_down.hide()
         self.lbl_traffic_up.hide()
+        self.prog.hide()
         layout.addLayout(traffic)
 
         layout.addSpacing(6)
@@ -1663,22 +1667,26 @@ class CoffeeWindow(QWidget):
             self.btn_refresh.setText("↻ 拉取测速")
             self.btn_refresh.setEnabled(True)
 
-        # ---- 进度条 (测速时可见)
-        if test["running"]:
-            self.prog.setValue(int(test["progress"]))
+        # ---- 进度条 (放在「上下行」那一行内): 测速中 / 启动流程忙碌(抓取·测速·挂载)时可见
+        busy = snap.get("busy_label") or ""
+        if test["running"] or busy:
+            pct = int(test.get("progress") or 0)
+            self.prog.setValue(pct)
             self.prog.show()
         else:
             self.prog.hide()
 
         # ---- 实时网速 (参考稿 renderTraffic): 只在核心在线时显示, 数据是轮询线程 2s 采样
-        #      获取/测速未完成前不摆 ↑0 KB/s ↓0 KB/s 占位, 直接写明「正在获取节点…」,
+        #      获取/测速未完成前不摆 ↑0 KB/s ↓0 KB/s 占位, 直接写明「正在获取…」+ 百分比,
         #      拿到可用线路后才换成真实上下行。
         traffic = snap.get("traffic") or {}
         for w in (self.lbl_traffic_down, self.lbl_traffic_up):
             w.setVisible(running)
         if running:
-            if test["running"]:
-                self.lbl_traffic_down.setText("正在获取节点…")
+            if test["running"] or busy:
+                self.lbl_traffic_down.setText(
+                    f"正在获取 {int(test.get('progress') or 0)}%" if test["running"]
+                    else "正在准备…")
                 self.lbl_traffic_up.setText("")
             else:
                 self.lbl_traffic_down.setText("↓ " + self._fmt_speed(traffic.get("down")))

@@ -1633,6 +1633,25 @@ class Backend:
         if fetched:
             self._log("✓ 启动时已自动抓取最新节点")
             self._emit("nodes")
+        # 用户口径 (性能): 「旧节点里能用的先留着, 先挂上让前台能上网;
+        # 拉新/全量测速在后台继续, 不阻塞连接」。——预检/拉新之后立即尝试挂载一次。
+        try:
+            import proxy_test as _pt
+            if not core_running():
+                _live = [r for r in self._load_results() if r.get("ok")]
+                _proxies = load_proxies()
+                if _live and _proxies:
+                    _names = [p["name"] for p in _proxies]
+                    _best, _pid = _pt.resolve_start_route(_names)
+                    _best = _best or _names[0]
+                    with CORE_LOCK:
+                        _okm = ensure_mounted_full(_proxies, _best, pend_id=_pid,
+                                                   log_fn=self._log)
+                    if _okm:
+                        self.live_route = _best
+                        self._log(f"✓ 旧节点中已有可用线路, 先行挂载: {_best[:44]}")
+        except Exception as e:
+            self._log(f"(先行挂载跳过: {type(e).__name__}: {e})")
         has_nodes = any(r.get("ok") for r in self._load_results())
         if not has_nodes or self._results_stale():
             self._set_busy_label("自动测速中… (节点多时最长约15分钟)")
