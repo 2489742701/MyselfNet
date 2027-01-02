@@ -216,7 +216,9 @@ public class VpnTunnel extends VpnService {
             Log.e(TAG, "start failed", e);
             stopAll();
         }
-        return START_STICKY;
+        // START_NOT_STICKY: 隧道生命周期完全由界面显式控制(连接/断开), 不做隐式自启,
+        // 避免被杀后静默重连、与用户「已断开」的意图相悖。
+        return START_NOT_STICKY;
     }
 
     /**
@@ -599,6 +601,8 @@ public class VpnTunnel extends VpnService {
     }
 
     private void stopAll() {
+        Log.i(TAG, "stopAll: begin (tun=" + (tun != null)
+                + ", singbox=" + (singbox != null) + ")");
         VpnNative.stop();
         if (protectServer != null) {
             try {
@@ -620,9 +624,12 @@ public class VpnTunnel extends VpnService {
         }
         try {
             if (tun != null) tun.close();
-        } catch (Exception ignored) {
+            Log.i(TAG, "stopAll: tun closed");
+        } catch (Exception e) {
+            Log.e(TAG, "stopAll: tun.close failed", e);
         }
         tun = null;
+        Log.i(TAG, "stopAll: done");
     }
 
     @Override

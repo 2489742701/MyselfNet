@@ -656,12 +656,22 @@ public class MainActivity extends Activity {
     }
 
     private void startOrStop(Button btn) {
-        if (tunnelRunning()) {
+        boolean running = tunnelRunning();
+        android.util.Log.i("retro41", "startOrStop tapped: tunnelRunning=" + running);
+        if (running) {
+            // 关键: 光 stopService 不保险 —— VpnService 建立后会话由系统(BIND_VPN_SERVICE)绑定,
+            // 服务不会立刻走 onDestroy, tun fd 不关 => 通知栏小钥匙/隧道都还在。
+            // 所以先给服务发 stop 指令(onStartCommand 收到后立即 stopAll(): 关 tun/核心), 再 stopService。
+            android.util.Log.i("retro41", "branch=disconnect, stop-extra + stopService");
+            Intent stop = new Intent(this, VpnTunnel.class);
+            stop.putExtra("stop", true);
+            startService(stop);
             stopService(new Intent(this, VpnTunnel.class));
             Toast.makeText(this, "已断开", Toast.LENGTH_SHORT).show();
             recreate();
             return;
         }
+        android.util.Log.i("retro41", "branch=connect, prepare");
         Intent prepare = VpnService.prepare(this);
         if (prepare != null) {
             startActivityForResult(prepare, REQ_VPN);
@@ -669,6 +679,27 @@ public class MainActivity extends Activity {
             startTunnel();
         }
         lastBtn = btn;
+    }
+
+    /** 隧道是否在跑: 先看硬证据(tun0 是否真的存在), 再看服务表。
+     *  旧实现只看 getRunningServices, 偶发与服务真实状态不一致(点击断开被误判成连接)。 */
+    private boolean tunnelRunning() {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> ns =
+                    java.net.NetworkInterface.getNetworkInterfaces();
+            while (ns != null && ns.hasMoreElements()) {
+                java.net.NetworkInterface n = ns.nextElement();
+                if ("tun0".equals(n.getName())) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        for (android.app.ActivityManager.RunningServiceInfo s :
+                am.getRunningServices(Integer.MAX_VALUE)) {
+            if (VpnTunnel.class.getName().equals(s.service.getClassName())) return true;
+        }
+        return false;
     }
 
     private Button lastBtn;
@@ -697,16 +728,6 @@ public class MainActivity extends Activity {
             }
         }, 6000);
         recreate();
-    }
-
-    private boolean tunnelRunning() {
-        android.app.ActivityManager am =
-                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-        for (android.app.ActivityManager.RunningServiceInfo s :
-                am.getRunningServices(Integer.MAX_VALUE)) {
-            if (VpnTunnel.class.getName().equals(s.service.getClassName())) return true;
-        }
-        return false;
     }
 
     private String readSelected() {
