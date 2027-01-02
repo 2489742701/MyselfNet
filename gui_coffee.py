@@ -1302,6 +1302,12 @@ class CoffeeWindow(QWidget):
         top.addStretch(1)
         top.addWidget(self.lbl_google)
         top.addWidget(self.lbl_status)
+        # 后台任务指示 (有任务时显示「⚙ 拉取节点… / 测速 45%」), 点击打开任务面板
+        self.lbl_jobs = QLabel("")
+        self.lbl_jobs.setCursor(Qt.PointingHandCursor)
+        self.lbl_jobs.setToolTip("后台任务 (点击查看/暂停/停止)")
+        self.lbl_jobs.mousePressEvent = lambda _e: self._open_jobs()
+        top.addWidget(self.lbl_jobs)
         layout.addLayout(top)
 
         layout.addStretch(1)
@@ -1558,6 +1564,59 @@ class CoffeeWindow(QWidget):
             return f"{bps // 1024} KB/s"
         return f"{bps / 1024 / 1024:.1f} MB/s"
 
+    # ------------------------------------------------------------ 后台任务面板 (顶栏「⚙」点开)
+    def _open_jobs(self):
+        """非模态任务面板: 每个后台任务一行 (名称/进度/状态/最近动态 + 「停止」按钮)。"""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("后台任务")
+        dlg.setFixedSize(460, 320)
+        v = QVBoxLayout(dlg)
+        hint = QLabel("启动抓取 / 测速 / 下载测速等长任务都在这里跑; 前台连接不受影响。")
+        hint.setStyleSheet(f"color:{self.theme['text_sub']}; font-size:11px;")
+        v.addWidget(hint)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        inner = QWidget()
+        rows_box = QVBoxLayout(inner)
+        rows_box.addStretch(1)
+        sc.setWidget(inner)
+        v.addWidget(sc, 1)
+
+        def refresh():
+            jobs = self.backend.snapshot().get("jobs") or []
+            while rows_box.count() > 1:
+                it = rows_box.takeAt(0)
+                w = it.widget()
+                if w is not None:
+                    w.deleteLater()
+            for j in reversed(jobs[-40:]):
+                st = {"running": "运行中", "stopping": "停止中…",
+                      "done": "完成", "error": "失败"}.get(j["state"], str(j["state"]))
+                txt = f"{j['name']}   [{st}]"
+                if int(j.get("progress") or 0) > 0:
+                    txt += f"  {int(j['progress'])}%"
+                if j.get("text"):
+                    txt += f"\n{str(j['text'])[:80]}"
+                row = QFrame()
+                lay = QHBoxLayout(row)
+                lab = QLabel(txt)
+                lab.setStyleSheet(f"color:{self.theme['text']}; font-size:11.5px;")
+                lay.addWidget(lab, 1)
+                btn = QPushButton("停止")
+                btn.setFixedWidth(56)
+                btn.setEnabled(j["state"] == "running")
+                btn.clicked.connect(
+                    lambda _=False, i=j["id"]: (self.backend.job_stop(i), self.kick()))
+                lay.addWidget(btn)
+                rows_box.insertWidget(rows_box.count() - 1, row)
+
+        tm = QTimer(dlg)
+        tm.timeout.connect(refresh)
+        tm.start(1000)
+        dlg.finished.connect(tm.stop)
+        refresh()
+        dlg.show()      # 非模态: 不挡主界面 (边干活边看)
+
     # ------------------------------------------------------------ 状态渲染 (只读 snapshot)
     def _status_text(self, snap: dict) -> str:
         """状态胶囊文案, 优先级: 测速中 > 其它忙碌 > 后台下载测速 > 加速中/未加速。
@@ -1605,6 +1664,23 @@ class CoffeeWindow(QWidget):
 
         # ---- 状态胶囊 (忙碌=主色淡底 / 加速中=绿 / 空闲=灰)
         self.lbl_status.setText(self._status_text(snap))
+        # ---- 顶栏「后台任务」指示: 有任务在跑就在胶囊右边写明在做什么, 点击开面板
+        jobs = [j for j in (snap.get("jobs") or [])
+                if j.get("state") in ("running", "stopping")]
+        if jobs:
+            j0 = jobs[0]
+            txt = f"⚙ {j0['name']}"
+            if j0.get("text"):
+                txt += f" · {j0['text'][:24]}"
+            elif int(j0.get("progress") or 0) > 0:
+                txt += f" {int(j0['progress'])}%"
+            if len(jobs) > 1:
+                txt += f" (+{len(jobs) - 1})"
+            self.lbl_jobs.setText(txt)
+            self.lbl_jobs.setStyleSheet(
+                f"color:{t['primary']}; font-size:11px; font-weight:700;")
+        else:
+            self.lbl_jobs.setText("")
         if test["running"] or snap["speed"]["pending"]:
             self.lbl_status.setStyleSheet(
                 _status_pill_qss(t, "rgba(139,94,60,0.14)", t["primary"]))

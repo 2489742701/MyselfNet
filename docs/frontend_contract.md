@@ -108,7 +108,11 @@ proxy_common · proxy_test · smart_tools · app_launcher · auto_tasks   (与 C
   "fetch": {"running": false},   // 「拉取测速」的抓取阶段是否在跑
   "busy": {"count": 0, "active": false, "label": ""},   // label 如 "启动中…" / "测速中…" / "拉取节点中…"
   "launching": false,            // 「打开 Edge」是否正在启动 (防连点)
-  "node_count": 3                // 可用节点数 (= 线路列表长度上限, 见 nodes())
+  "node_count": 3,               // 可用节点数 (= 线路列表长度上限, 见 nodes())
+  "jobs": [                      // v3 新增: 后台任务注册表 (顶栏指示 + 「后台任务」面板)
+    {"id": 7, "name": "测速", "desc": "backend-test", "state": "running",
+     "progress": 45, "text": "测速中 12/80 任务", "kind": "test"}
+  ]                              // state: running|stopping|done|error; kind=test 可经 job_stop 真停
 }
 ```
 

@@ -76,7 +76,7 @@ def test_contract_snapshot_shape_and_doc(win):
     snap = win.backend.snapshot()
     assert set(snap) == {"version", "core", "google", "system_proxy", "autostart", "animation",
                          "mode", "test", "speed", "traffic", "fetch", "busy", "launching",
-                         "node_count"}
+                         "node_count", "jobs"}
     assert snap["version"] == gui_backend.CONTRACT_VERSION
     assert set(snap["core"]) >= {"running", "route", "best", "tags", "delay_ms",
                                  "speed_mbps", "route_text", "stats_text"}
@@ -194,7 +194,8 @@ def test_status_pill_and_button_states_follow_snapshot(win, qapp):
     assert win.btn_refresh.text() == "⏳ 自动测速中…"
     assert "正在获取" in win.lbl_status.text()
     assert win.power_btn.label.startswith("正在获取")
-    assert win.lbl_traffic_down.text() == "正在获取节点…" and win.lbl_traffic_up.text() == ""
+    assert win.lbl_traffic_down.text().startswith("正在获取") and "%" in win.lbl_traffic_down.text() \
+        and win.lbl_traffic_up.text() == ""
     # 忙 (启动/停止) → 按钮禁用 + 文案
     bc.test_running = False
     bc.busy_ops = 1

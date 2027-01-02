@@ -68,7 +68,7 @@ MODE_OPTIONS = [{"id": m, "label": pt.MODE_LABELS[m]} for m in pt.SELECT_MODES]
 DEFAULT_MODE = pt.DEFAULT_SELECT_MODE
 
 # v2: snapshot 新增 "traffic" (实时网速采样) 与 "speed.progress" (下载测速实时进度)
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3   # v3: 新增顶层 jobs (后台任务注册表/顶栏指示)
 FETCH_MAX_SEC = 480        # 抓取看门狗: 连续「抓取」文案超过此时长即接管复位 (正常实测 ~3 分钟)
 
 
@@ -114,6 +114,10 @@ class Backend:
         self.core_running = False          # 核心是否在线 (轮询缓存)
         self.live_route = ""               # 核心实际生效的线路
         self.busy_ops = 0                  # 忙碌计数 (并发安全: 用 +1/-1)
+        # ---- 后台任务注册表 (顶栏指示 + 「后台任务」面板共用) ----
+        self.jobs = []                     # [{'id','name','desc','state','progress','text','kind'}]
+        self._job_seq = 0
+        self._job_lock = threading.Lock()
         self.busy_label = ""               # 当前在忙什么 (前端显示用, 如 "启动中…")
         self.test_running = False
         self.test_auto = False             # 启动自动测速 (按钮点它 = 排队, 不取消)
@@ -253,9 +257,63 @@ class Backend:
         else:
             self._grab_since = 0.0
 
+    # ------------------------------------------------------------ 后台任务注册表
+    def job_start(self, name: str, desc: str = "", kind: str = "generic") -> int:
+        """登记一个后台任务 (顶栏/面板可见), 返回 job id。"""
+        with self._job_lock:
+            self._job_seq += 1
+            jid = self._job_seq
+            self.jobs.append({"id": jid, "name": name, "desc": desc or "",
+                              "state": "running", "progress": 0,
+                              "text": "", "kind": kind})
+            # 只留最近 30 条, 免得长跑越堆越长
+            if len(self.jobs) > 30:
+                self.jobs = self.jobs[-30:]
+        self._emit("status")
+        return jid
+
+    def job_progress(self, jid: int, progress: float = None, text: str = None) -> None:
+        with self._job_lock:
+            for j in self.jobs:
+                if j["id"] == jid:
+                    if progress is not None:
+                        j["progress"] = int(max(0.0, min(100.0, float(progress))))
+                    if text is not None:
+                        j["text"] = str(text)
+                    break
+        self._emit("status")
+
+    def job_finish(self, jid: int, ok: bool = True, note: str = "") -> None:
+        with self._job_lock:
+            for j in self.jobs:
+                if j["id"] == jid:
+                    j["state"] = "done" if ok else "error"
+                    if note:
+                        j["text"] = note
+                    break
+        self._emit("status")
+
+    def job_stop(self, jid: int) -> None:
+        """停止任务: 测速类走 test_cancel 真停; 其它类标记 stopping (协作式, 当前步骤结束后收尾)。"""
+        with self._job_lock:
+            target = next((j for j in self.jobs if j["id"] == jid), None)
+        if not target or target["state"] != "running":
+            return
+        if target["kind"] == "test" and self.test_cancel is not None:
+            self.test_cancel.set()
+            self._log(f"正在停止后台任务「{target['name']}」…")
+        else:
+            target["state"] = "stopping"
+            self._log(f"「{target['name']}」将在当前步骤结束后停止")
+        self._emit("status")
+
+    def jobs_snapshot(self) -> list:
+        with self._job_lock:
+            return [dict(j) for j in self.jobs]
+
     # ------------------------------------------------------------ 后台任务封装
     def _run_async(self, label: str, fn, name: str,
-                   done=None, on_error: str = "!! {what}") -> None:
+                   done=None, on_error: str = "!! {what}", register_job: bool = True) -> None:
         """把 fn 丢到 daemon 线程跑, 统一处理忙碌计数 / 异常日志 / 收尾回调。
 
         label    忙碌计数 +1 时前端显示的文案 ("启动中…"); 传 "" 则不加计数。
@@ -266,15 +324,22 @@ class Backend:
         on_error 异常日志模板, {what} 会被替换成 "类型: 消息"。
         """
         def work():
+            jid = None
+            if register_job and label:
+                jid = self.job_start(label, name)   # 进「后台任务」面板 (顶栏同步显示)
             if label:
                 self._busy(+1, label)
+            ok = True
             try:
                 fn()
             except Exception as e:
+                ok = False
                 self._log(on_error.format(what=f"{type(e).__name__}: {e}"))
             finally:
                 if label:
                     self._busy(-1)
+                if jid is not None:
+                    self.job_finish(jid, ok=ok)
                 if done is not None:
                     try:
                         done()
@@ -387,6 +452,8 @@ class Backend:
             "busy": {"count": int(self.busy_ops), "active": self.busy_ops > 0,
                      "label": self.busy_label},
             "launching": bool(self._launching),
+            # 后台任务列表 (顶栏指示 + 「后台任务」面板)
+            "jobs": self.jobs_snapshot(),
             # 可用节点数: 只数 ok 行。不能调 pick_speed_candidates(10**6) —— 那会对
             # 全部结果按延迟排序 (可达数千节点), 每 3s 轮询一次就把界面拖卡了。
             "node_count": sum(1 for r in self._load_results() if r.get("ok")),
@@ -1165,10 +1232,12 @@ class Backend:
         self.test_cancel = threading.Event()
         self.test_progress = (0.0, "测速准备中…")
         self._busy(+1, "自动测速中…" if auto else "测速中…")
+        test_jid = self.job_start("自动测速" if auto else "测速", kind="test")
 
         def prog(done, total, alive):
             pct = done / max(total, 1) * 100
             self.test_progress = (pct, f"测速中 {done}/{total} 任务  已存活 {alive} 个节点")
+            self.job_progress(test_jid, pct, self.test_progress[1])
             self._emit("testprog", pct, self.test_progress[1])
 
         def speed_prog(bytes_done, max_bytes, name):
@@ -1211,6 +1280,8 @@ class Backend:
                 self.test_progress = (0.0 if cancel.is_set() else 100.0,
                                       fin_text if not cancel.is_set() else "已取消")
                 self._emit("testprog", self.test_progress[0], self.test_progress[1])
+                self.job_finish(test_jid, ok=not cancel.is_set(),
+                                note=self.test_progress[1])
                 self._busy(-1)
                 self.refresh_google()
                 self._emit("status")
