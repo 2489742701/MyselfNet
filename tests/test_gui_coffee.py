@@ -203,7 +203,9 @@ def test_status_pill_and_button_states_follow_snapshot(win, qapp):
     win._render()
     assert win.power_btn.isEnabled() is False and win.power_btn.label == "启动中…"
     assert win.btn_refresh.text() == "⏳ 请稍候" and not win.btn_refresh.isEnabled()
-    assert "启动中" in win.lbl_status.text()
+    # 用户口径: 「启动中…」这类长流程忙碌文案不进状态胶囊 (顶栏「⚙ 后台任务」呈现),
+    # 胶囊只报稳定结论, 免得一直挂着"启动中"
+    assert "启动中" not in win.lbl_status.text()   # 长流程文案不进胶囊 (顶栏⚙呈现)
     # 复位
     bc.busy_ops = 0
     bc.busy_label = ""

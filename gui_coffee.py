@@ -363,6 +363,7 @@ class BasePopupDialog(QDialog):
         self.lbl_g.hide()          # 未检测时整枚隐藏 (不留空框)
         self.lbl_pop_status = QLabel("")
         self.lbl_pop_status.setObjectName("StatusPill")
+        self.lbl_pop_status.setMinimumWidth(132)   # 与主窗同口径, 文案不被截断
         h_layout.addWidget(self.lbl_g)
         h_layout.addSpacing(6)
         h_layout.addWidget(self.lbl_pop_status)
@@ -1285,6 +1286,8 @@ class CoffeeWindow(QWidget):
             f"font-size:11px; font-weight:700;")
         self.lbl_status = QLabel("● 未加速")
         self.lbl_status.setObjectName("StatusPill")
+        # 「显示全」: 状态文案变长时(正在获取 x% / 下载测速中…)给足宽度, 不被挤成省略号
+        self.lbl_status.setMinimumWidth(132)
         top.addWidget(self.btn_settings)
         # 最小化 (无边框窗口靠它收进任务栏; 之前一次工作区回退把它弄丢了)
         self.btn_min = QPushButton("—")
@@ -1307,6 +1310,8 @@ class CoffeeWindow(QWidget):
         self.lbl_jobs.setCursor(Qt.PointingHandCursor)
         self.lbl_jobs.setToolTip("后台任务 (点击查看/暂停/停止)")
         self.lbl_jobs.mousePressEvent = lambda _e: self._open_jobs()
+        # 「显示全」: 后台指示最长可能是「⚙ 测速 · 测速中 12/80 任务 (+2)」, 给足宽度
+        self.lbl_jobs.setMinimumWidth(150)
         top.addWidget(self.lbl_jobs)
         layout.addLayout(top)
 
@@ -1632,13 +1637,13 @@ class CoffeeWindow(QWidget):
                 # 免得用户以为程序卡死 (首次全量测速最长约 15 分钟)
                 return f"● 正在获取 {int(test['progress'])}%"
             return f"● 测速中 {int(test['progress'])}%"
-        if busy["active"]:
-            # _guarded_launch 启动软件/浏览器时会置忙碌文案「正在打开 XX…」
-            return f"● {busy['label'] or '处理中…'}"
         if snap.get("launching"):
             return "● 正在打开软件…"
         if snap["speed"]["pending"]:
             return "● 下载测速中…"
+        # 注意: 长流程忙碌文案 (「启动中…」「抓取节点中…」「挂载中…」) **不进胶囊** ——
+        # 用户明确不要它们占着状态位; 进行中的动作由顶栏「⚙ 后台任务」指示与
+        # 「上下行」行内的「正在准备…」呈现, 这里只报稳定结论。
         return "● 加速中" if snap["core"]["running"] else "● 未加速"
 
     def _render(self):
