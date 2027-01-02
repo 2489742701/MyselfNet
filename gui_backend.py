@@ -1697,11 +1697,10 @@ class Backend:
         except Exception as e:
             # 检测失败不是致命问题, 但要留痕: 状态悄悄不一致时至少有日志可查
             self._log(f"(外部核心检测失败, 跳过: {type(e).__name__}: {e})")
-        # 先验旧: 现有节点做一次轻量存活扫描并按规则剔除连不上的 (用户拍板顺序:
-        # 旧的先测干净, 再让抓取补充新节点), 详见 _preflight_old_nodes
-        self._preflight_old_nodes()
         # 用户口径 (性能): 「能用的先挂着, 前台立刻可上网; 抓取/测速都在其后」。
-        # 所以挂载必须排在 ensure_fresh() 之前 —— 否则一抓几分钟, 这期间没网。
+        # 所以挂载要排在最前 (连预检都在其后): 开软件几秒内就应有网, 而不是等
+        # 预检/抓取跑完 (那要几十秒到几分钟)。挂载选路基于已有测速结果/上次线路,
+        # 若选中节点其实已死, 后续「对齐更优线路」和自动测速会把它换掉。
         try:
             import proxy_test as _pt
             if not core_running():
@@ -1727,6 +1726,10 @@ class Backend:
                         self._log(f"✓ {_why}: {_best[:44]}")
         except Exception as e:
             self._log(f"(先行挂载跳过: {type(e).__name__}: {e})")
+        # 先验旧: 现有节点做一次轻量存活扫描并按规则剔除连不上的 (用户拍板顺序:
+        # 旧的先测干净, 再让抓取补充新节点), 详见 _preflight_old_nodes。
+        # 排在挂载之后: 它的产物只影响后续选路/抓新, 不该拖慢「先有网」。
+        self._preflight_old_nodes()
         fetched = ensure_fresh()
         if fetched:
             self._log("✓ 启动时已自动抓取最新节点")
