@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "channel": "android-retro41",
+  "latest_tag": "retro41-57",
+  "latest_url": "https://github.com/2489742701/MyselfNet/releases/tag/retro41-57",
+  "note": "App 内『检查更新』读取本文件(由发布流程自动回写), 与本地版本比对后提示下载。"
+}

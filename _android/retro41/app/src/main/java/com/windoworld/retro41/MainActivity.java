@@ -378,8 +378,93 @@ public class MainActivity extends Activity {
         close.setBackgroundDrawable(outlineBg(C_LINE));
         close.setOnClickListener(v -> dlg.dismiss());
         box.addView(close);
+
+        // ---- 检查更新: 读发布频道(release_channel.json), 展示最新 tag 与下载入口 ----
+        final TextView updStatus = new TextView(this);
+        updStatus.setTextSize(12);
+        updStatus.setTextColor(C_SUB);
+        updStatus.setPadding(dp(16), dp(10), dp(16), dp(4));
+        box.addView(updStatus);
+        Button btnUpd = new Button(this);
+        btnUpd.setText("检查更新");
+        btnUpd.setTextColor(Color.WHITE);
+        btnUpd.setTypeface(Typeface.DEFAULT_BOLD);
+        btnUpd.setBackgroundDrawable(pillBg(C_ACCENT));
+        btnUpd.setOnClickListener(v -> checkUpdate(updStatus));
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setGravity(android.view.Gravity.CENTER);
+        row2.addView(btnUpd);
+        box.addView(row2);
+
         dlg.setContentView(box);
         dlg.show();
+    }
+
+    /** 拉取发布频道文件 (GitHub contents API, 公开只读), 告诉用户最新 tag 与下载页。 */
+    private void checkUpdate(final TextView status) {
+        status.setText("正在查询发布频道…");
+        Thread worker = new Thread(() -> {
+            final String[] urlRef = {null};   // lambda 里带出下载链接
+            String msg;
+            try {
+                java.net.URL u = new java.net.URL(
+                        "https://api.github.com/repos/2489742701/MyselfNet/contents/"
+                                + "_android/retro41/app/src/main/assets/release_channel.json"
+                                + "?ref=android-retro41");
+                java.net.HttpURLConnection c =
+                        (java.net.HttpURLConnection) u.openConnection();
+                c.setRequestProperty("User-Agent", "worldwindow-android");
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                if (c.getResponseCode() != 200) {
+                    throw new RuntimeException("HTTP " + c.getResponseCode());
+                }
+                java.io.InputStream in = c.getInputStream();
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                JSONObject o = new JSONObject(bos.toString("UTF-8"));
+                String b64 = o.optString("content", "").replace("\n", "");
+                String text = new String(
+                        android.util.Base64.decode(b64, android.util.Base64.DEFAULT), "UTF-8");
+                JSONObject ch = new JSONObject(text);
+                String tag = sanitize(ch.optString("latest_tag"));
+                urlRef[0] = sanitize(ch.optString("latest_url"));
+                msg = "本机版本: v" + appVersion() + "\n发布频道最新: " + tag
+                        + "\n(点这里前往下载)";
+            } catch (Exception e) {
+                msg = "查询失败: " + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : (" · " + e.getMessage()));
+            }
+            final String r = msg;
+            runOnUiThread(() -> {
+                status.setText(r);
+                if (urlRef[0] != null) {
+                    status.setOnClickListener(v1 -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(urlRef[0])));
+                        } catch (Exception ignored) {
+                        }
+                    });
+                }
+            });
+        }, "check-update");
+        // Android 的 DNS 解析没有可靠超时(旧系统尤甚), 这里给硬上限, 免得界面一直转
+        new Thread(() -> {
+            try {
+                worker.join(20000);
+                if (worker.isAlive()) {
+                    runOnUiThread(() -> status.setText("查询超时(20s): 当前网络/DNS 受限, 请换网重试"));
+                }
+            } catch (InterruptedException ignored) {
+            }
+        }, "check-update-watchdog").start();
     }
 
     /** 构建「手动选择」弹层: 搜索框 + 节点卡(名称/地址/延迟) + 「连接此节点」。 */
