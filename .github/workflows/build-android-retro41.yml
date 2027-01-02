@@ -205,10 +205,19 @@ jobs:
           LI="$GITHUB_WORKSPACE/libancillary"
           "$CC" -O2 -fPIE -I"$LI" -c "$LI/fd_recv.c" -o "$GITHUB_WORKSPACE/fd_recv.o"
           "$CC" -O2 -fPIE -I"$LI" -c "$LI/fd_send.c" -o "$GITHUB_WORKSPACE/fd_send.o"
+          # Android 21+ 把 rt/pthread 并入了 libc, 不再提供 librt/libpthread;
+          # compile-tun2socks.sh 结尾固定补 -lrt -lpthread => 造两个空桩库喂给它。
+          AR="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          EL="$GITHUB_WORKSPACE/empty_libs"
+          mkdir -p "$EL"
+          printf 'int __badvpn_stub;\n' > "$EL/stub.c"
+          "$CC" -c "$EL/stub.c" -o "$EL/stub.o"
+          "$AR" crs "$EL/librt.a" "$EL/stub.o"
+          "$AR" crs "$EL/libpthread.a" "$EL/stub.o"
           mkdir -p "$GITHUB_WORKSPACE/t2sout"
           SRCDIR="$GITHUB_WORKSPACE/badvpn" OUTDIR="$GITHUB_WORKSPACE/t2sout" \
             CC="$CC" CFLAGS="-O2 -fPIE -I$LI" \
-            LDFLAGS="-pie $GITHUB_WORKSPACE/fd_recv.o $GITHUB_WORKSPACE/fd_send.o" \
+            LDFLAGS="-pie -L$EL $GITHUB_WORKSPACE/fd_recv.o $GITHUB_WORKSPACE/fd_send.o" \
             ENDIAN=little KERNEL=2.6 \
             bash "$GITHUB_WORKSPACE/badvpn/compile-tun2socks.sh" \
             > "$GITHUB_WORKSPACE/t2s-build.log" 2>&1 || {
