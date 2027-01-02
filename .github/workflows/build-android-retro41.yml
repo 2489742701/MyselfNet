@@ -189,15 +189,27 @@ jobs:
           ref: shadowsocks-android
           path: badvpn
 
+      - name: Checkout libancillary (SCM_RIGHTS fd 传递)
+        uses: actions/checkout@v4
+        with:
+          repository: shadowsocks/libancillary
+          ref: shadowsocks-android
+          path: libancillary
+
       - name: Build tun2socks for arm64-v8a
         run: |
           set -e
           export ANDROID_NDK="$ANDROID_HOME/ndk/21.4.7075529"
           CC="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
-          [ -x "$CC" ] || { echo "no aarch64 clang at $CC"; ls "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep aarch64 | head; exit 1; }
+          [ -x "$CC" ] || { echo "no aarch64 clang at $CC"; exit 1; }
+          LI="$GITHUB_WORKSPACE/libancillary"
+          "$CC" -O2 -fPIE -I"$LI" -c "$LI/fd_recv.c" -o "$GITHUB_WORKSPACE/fd_recv.o"
+          "$CC" -O2 -fPIE -I"$LI" -c "$LI/fd_send.c" -o "$GITHUB_WORKSPACE/fd_send.o"
           mkdir -p "$GITHUB_WORKSPACE/t2sout"
           SRCDIR="$GITHUB_WORKSPACE/badvpn" OUTDIR="$GITHUB_WORKSPACE/t2sout" \
-            CC="$CC" CFLAGS="-O2 -fPIE" LDFLAGS="-pie" ENDIAN=little KERNEL=2.6 \
+            CC="$CC" CFLAGS="-O2 -fPIE -I$LI" \
+            LDFLAGS="-pie $GITHUB_WORKSPACE/fd_recv.o $GITHUB_WORKSPACE/fd_send.o" \
+            ENDIAN=little KERNEL=2.6 \
             bash "$GITHUB_WORKSPACE/badvpn/compile-tun2socks.sh" \
             > "$GITHUB_WORKSPACE/t2s-build.log" 2>&1 || {
               echo "---- tail of t2s-build.log ----"; tail -40 "$GITHUB_WORKSPACE/t2s-build.log"; exit 1
