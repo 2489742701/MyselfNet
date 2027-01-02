@@ -130,12 +130,14 @@ jobs:
             ls "$BIN" | grep -- '-clang' || echo "(no clang found)"
             CCX86=$(ls "$BIN"/i686-linux-android*-clang 2>/dev/null | head -1)
             CCARM=$(ls "$BIN"/armv7a-linux-androideabi*-clang 2>/dev/null | head -1)
+            CCARM64=$(ls "$BIN"/aarch64-linux-android*-clang 2>/dev/null | head -1)
             echo "CCX86=$CCX86"
             echo "CCARM=$CCARM"
+            echo "CCARM64=$CCARM64"
           } > "$GITHUB_WORKSPACE/sb-toolchain.log" 2>&1
-          export CCX86 CCARM
+          export CCX86 CCARM CCARM64
           cat "$GITHUB_WORKSPACE/sb-toolchain.log"
-          [ -n "$CCX86" ] && [ -n "$CCARM" ] || { echo "no usable NDK clang"; exit 1; }
+          [ -n "$CCX86" ] && [ -n "$CCARM" ] && [ -n "$CCARM64" ] || { echo "no usable NDK clang"; exit 1; }
           {
             ok=""
             for url in \
@@ -161,10 +163,13 @@ jobs:
               go build -trimpath -ldflags "-extld=$CCX86" -o ../out/singbox_x86 ./cmd/sing-box
             GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC="$CCARM" \
               go build -trimpath -ldflags "-extld=$CCARM" -o ../out/singbox_armv7 ./cmd/sing-box
+            GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$CCARM64" \
+              go build -trimpath -ldflags "-extld=$CCARM64" -o ../out/singbox_arm64 ./cmd/sing-box
           } 2>&1 | tee "$GITHUB_WORKSPACE/sb-build.log"
           cd ..
           cp out/singbox_x86   _android/retro41/app/src/main/assets/singbox_x86
           cp out/singbox_armv7 _android/retro41/app/src/main/assets/singbox_armv7
+          cp out/singbox_arm64 _android/retro41/app/src/main/assets/singbox_arm64
 
       - name: Upload sing-box build logs on failure
         if: ${{ failure() }}
@@ -176,6 +181,39 @@ jobs:
             sb-build.log
             sb-toolchain.log
           if-no-files-found: ignore
+
+      - name: Checkout badvpn (tun2socks 源码, 用于补编 arm64)
+        uses: actions/checkout@v4
+        with:
+          repository: shadowsocks/badvpn
+          ref: shadowsocks-android
+          path: badvpn
+
+      - name: Build tun2socks for arm64-v8a
+        run: |
+          set -e
+          export ANDROID_NDK="$ANDROID_HOME/ndk/21.4.7075529"
+          CC="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          [ -x "$CC" ] || { echo "no aarch64 clang at $CC"; ls "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep aarch64 | head; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/t2sout"
+          SRCDIR="$GITHUB_WORKSPACE/badvpn" OUTDIR="$GITHUB_WORKSPACE/t2sout" \
+            CC="$CC" CFLAGS="-O2 -fPIE" LDFLAGS="-pie" ENDIAN=little KERNEL=2.6 \
+            bash "$GITHUB_WORKSPACE/badvpn/compile-tun2socks.sh" \
+            > "$GITHUB_WORKSPACE/t2s-build.log" 2>&1 || {
+              echo "---- tail of t2s-build.log ----"; tail -40 "$GITHUB_WORKSPACE/t2s-build.log"; exit 1
+            }
+          cp "$GITHUB_WORKSPACE/t2sout/tun2socks" _android/retro41/app/src/main/assets/tun2socks_arm64
+          echo "tun2socks_arm64 ready: $(stat -c%s _android/retro41/app/src/main/assets/tun2socks_arm64) bytes"
+
+      - name: Build JNI libtunnative for arm64-v8a
+        run: |
+          set -e
+          CC="$ANDROID_HOME/ndk/21.4.7075529/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          mkdir -p _android/retro41/app/src/main/jniLibs/arm64-v8a
+          "$CC" -shared -fPIC -O2 \
+            -o _android/retro41/app/src/main/jniLibs/arm64-v8a/libtunnative.so \
+            _android/retro41/app/src/main/jni/TunnelNative.c -llog
+          echo "libtunnative arm64 ready: $(stat -c%s _android/retro41/app/src/main/jniLibs/arm64-v8a/libtunnative.so) bytes"
 
       - name: Patch local.properties + build APK (有签名密钥则出正式包)
         env:

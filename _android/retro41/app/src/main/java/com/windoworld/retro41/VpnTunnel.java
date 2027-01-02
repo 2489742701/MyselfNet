@@ -71,9 +71,16 @@ public class VpnTunnel extends VpnService {
                 Log.i(TAG, "force restart: tearing down old tunnel first");
                 stopAll();
             }
-            String abi = Build.CPU_ABI;   // SUPPORTED_ABIS 是 API 21+; 本 App 目标 API16
-            boolean x86 = abi != null && abi.contains("x86");
-            String suffix = x86 ? "_x86" : "_armv7";
+            // ABI 选择: 5.0+ 以 SUPPORTED_ABIS[0] 为准(arm64 真机), 4.x 退回 CPU_ABI。
+            String primary = Build.CPU_ABI;
+            if (Build.VERSION.SDK_INT >= 21 && Build.SUPPORTED_ABIS != null
+                    && Build.SUPPORTED_ABIS.length > 0) {
+                primary = Build.SUPPORTED_ABIS[0];
+            }
+            final String suffix;
+            if (primary != null && primary.contains("arm64")) suffix = "_arm64";
+            else if (primary != null && primary.contains("x86")) suffix = "_x86";
+            else suffix = "_armv7";
 
             // force-stop 未必杀得掉 fork 出的旧内核进程 (实测两次残留, 占着 10808 让
             // 新一轮 FATAL)。同 uid 进程允许互杀, 这里先把 /proc 里 cmdline 带
@@ -84,8 +91,16 @@ public class VpnTunnel extends VpnService {
             File dir = getFilesDir();
             File sbox = new File(dir, "singbox");
             File t2s = new File(dir, "tun2socks");
-            copyAsset("singbox" + suffix, sbox);
-            copyAsset("tun2socks" + suffix, t2s);
+            try {
+                copyAsset("singbox" + suffix, sbox);
+                copyAsset("tun2socks" + suffix, t2s);
+            } catch (Exception e) {
+                // 该 ABI 的资产未随包(如纯 64 位设备但没编 arm64) —— 明确留痕并放弃,
+                // 避免执行空文件/残留文件。
+                Log.e(TAG, "no assets for ABI " + primary + " (" + suffix + ")", e);
+                stopAll();
+                return START_NOT_STICKY;
+            }
             chmod(sbox);
             chmod(t2s);
 
