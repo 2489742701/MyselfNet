@@ -1310,7 +1310,10 @@ class CoffeeWindow(QWidget):
         self.lbl_jobs.setCursor(Qt.PointingHandCursor)
         self.lbl_jobs.setToolTip("后台任务 (点击查看/暂停/停止)")
         self.lbl_jobs.mousePressEvent = lambda _e: self._open_jobs()
-        # 「显示全」: 后台指示最长可能是「⚙ 测速 · 测速中 12/80 任务 (+2)」, 给足宽度
+        # 常驻入口: 没任务也显示「后台任务」, 永远点得开面板 (不再是有任务才现身)
+        self.lbl_jobs.setText("☰ 后台任务")
+        self.lbl_jobs.setStyleSheet(f"color:{self.theme['text_sub']}; font-size:11px;")
+        # 「显示全」: 最长可能是「⚙ 测速 · 测速中 12/80 任务 (+2)」, 给足宽度
         self.lbl_jobs.setMinimumWidth(150)
         top.addWidget(self.lbl_jobs)
         layout.addLayout(top)
@@ -1594,6 +1597,12 @@ class CoffeeWindow(QWidget):
                 w = it.widget()
                 if w is not None:
                     w.deleteLater()
+            if not jobs:
+                empty = QLabel("当前没有后台任务。启动时的抓取/预检、测速会出现在这里；\n"
+                               "它们在后台跑, 前台连接不受影响。")
+                empty.setStyleSheet(f"color:{self.theme['text_sub']}; font-size:11.5px;")
+                rows_box.insertWidget(rows_box.count() - 1, empty)
+                return
             for j in reversed(jobs[-40:]):
                 st = {"running": "运行中", "stopping": "停止中…",
                       "done": "完成", "error": "失败"}.get(j["state"], str(j["state"]))
@@ -1685,7 +1694,10 @@ class CoffeeWindow(QWidget):
             self.lbl_jobs.setStyleSheet(
                 f"color:{t['primary']}; font-size:11px; font-weight:700;")
         else:
-            self.lbl_jobs.setText("")
+            # 无任务: 入口仍在, 面板里会写明「当前没有后台任务」
+            self.lbl_jobs.setText("☰ 后台任务")
+            self.lbl_jobs.setStyleSheet(
+                f"color:{t['text_sub']}; font-size:11px;")
         if test["running"] or snap["speed"]["pending"]:
             self.lbl_status.setStyleSheet(
                 _status_pill_qss(t, "rgba(139,94,60,0.14)", t["primary"]))
