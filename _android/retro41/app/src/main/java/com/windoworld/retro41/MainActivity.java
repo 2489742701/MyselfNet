@@ -157,6 +157,30 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(btns);
 
+        // ---------- 工具行: 重新拉取(立即从电脑版发布渠道抓最新节点) / 重新测速 ----------
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setPadding(dp(16), dp(2), dp(16), dp(4));
+        Button btnFetch = new Button(this);
+        btnFetch.setText("重新拉取");
+        btnFetch.setTextSize(13);
+        btnFetch.setTextColor(C_TEXT);
+        btnFetch.setPadding(dp(10), dp(9), dp(10), dp(9));
+        btnFetch.setBackgroundDrawable(outlineBg(C_LINE));
+        btnFetch.setOnClickListener(v -> cmdFetchNodes());
+        Button btnSpeed = new Button(this);
+        btnSpeed.setText("重新测速");
+        btnSpeed.setTextSize(13);
+        btnSpeed.setTextColor(C_TEXT);
+        btnSpeed.setPadding(dp(10), dp(9), dp(10), dp(9));
+        btnSpeed.setBackgroundDrawable(outlineBg(C_LINE));
+        btnSpeed.setOnClickListener(v -> speedTestAll(null, "开始全池测速…"));
+        tools.addView(btnFetch, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        tools.addView(btnSpeed, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(tools);
+
         // ---------- 调试区 (正式版默认收起; 点「调试信息」才展开) ----------
         final LinearLayout dbgBox = new LinearLayout(this);
         dbgBox.setOrientation(LinearLayout.VERTICAL);
@@ -547,6 +571,14 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(4), dp(10), dp(4), 0);
+        // 弹层内也放一个「重新测速」: 与主界面同逻辑, 结果直接刷新本列表的延迟 chip
+        Button btnSpeedIn = new Button(this);
+        btnSpeedIn.setText("重新测速");
+        btnSpeedIn.setTextColor(C_TEXT);
+        btnSpeedIn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        btnSpeedIn.setBackgroundDrawable(outlineBg(C_LINE));
+        btnSpeedIn.setOnClickListener(v -> speedTestAll(adapter, "开始全池测速…"));
+        box.addView(btnSpeedIn);
         Button btnUse = new Button(this);
         btnUse.setText("连接此节点");
         btnUse.setTextColor(Color.WHITE);
@@ -614,7 +646,225 @@ public class MainActivity extends Activity {
         bManual.setBackgroundDrawable(!auto ? pillBg(C_ACCENT) : outlineBg(C_ACCENT));
     }
 
-    /** 列表项点击(主适配器位置): 转成真实节点索引后走核心逻辑。 */
+    /** 工具行「重新拉取」: 直接从电脑版发布渠道(仓库 docs/nodes.txt)抓最新节点清单,
+     *  解析成 App 结构 -> 立即全池测速 -> 只把能连通的结果落盘(filesDir/nodes.json, 加载优先级最高)。 */
+    private void cmdFetchNodes() {
+        Toast.makeText(this, "正在拉取最新节点…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String text = null;
+            String lastErr = "";
+            // 通道① GitHub contents API(base64); ② 失败退到 raw 直连
+            try {
+                java.net.URL u = new java.net.URL(
+                        "https://api.github.com/repos/2489742701/MyselfNet/contents/"
+                                + "docs/nodes.txt?ref=master");
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+                c.setRequestProperty("User-Agent", "worldwindow-android");
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(20000);
+                if (c.getResponseCode() == 200) {
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    in.close();
+                    JSONObject o = new JSONObject(bos.toString("UTF-8"));
+                    text = new String(android.util.Base64.decode(
+                            o.optString("content", "").replace("\n", ""),
+                            android.util.Base64.DEFAULT), "UTF-8");
+                } else {
+                    lastErr = "HTTP " + c.getResponseCode();
+                }
+            } catch (Exception e) {
+                lastErr = e.getClass().getSimpleName() + ":" + e.getMessage();
+            }
+            if (text == null || text.trim().isEmpty()) {
+                try {
+                    java.net.URL u = new java.net.URL(
+                            "https://raw.githubusercontent.com/2489742701/MyselfNet/master/docs/nodes.txt");
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+                    c.setRequestProperty("User-Agent", "worldwindow-android");
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(20000);
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    in.close();
+                    text = bos.toString("UTF-8");
+                } catch (Exception e) {
+                    lastErr += " | raw:" + e.getClass().getSimpleName();
+                }
+            }
+            final String body = text;
+            final String errShow = lastErr;
+            if (body == null || body.trim().isEmpty()) {
+                android.util.Log.w("retro41", "fetch nodes failed: " + errShow);
+                runOnUiThread(() -> Toast.makeText(this,
+                        "拉取失败: " + sanitize(errShow), Toast.LENGTH_LONG).show());
+                return;
+            }
+            // ---- 解析分享链接(trojan/vless/socks5/http; vmess/ss 暂跳过并计数) ----
+            JSONArray cand = new JSONArray();
+            int skipped = 0;
+            for (String ln : body.split("\n")) {
+                ln = ln.trim();
+                if (ln.isEmpty() || !ln.contains("://")) continue;
+                try {
+                    String scheme = ln.substring(0, ln.indexOf("://")).toLowerCase();
+                    if (!scheme.matches("trojan|vless|socks5|socks|http|https|ss|vmess")) {
+                        skipped++;
+                        continue;
+                    }
+                    if (scheme.equals("vmess") || scheme.equals("ss")) { skipped++; continue; } // 编码复杂, 本期跳过
+                    String rest = ln.substring(ln.indexOf("://") + 3);
+                    String frag = "";
+                    int hp = rest.indexOf('#');
+                    if (hp >= 0) { frag = rest.substring(hp + 1); rest = rest.substring(0, hp); }
+                    int at = rest.lastIndexOf('@');
+                    if (at < 0) { skipped++; continue; }
+                    String cred = rest.substring(0, at);
+                    String hostPort = rest.substring(at + 1);
+                    int qm = hostPort.indexOf('?');
+                    if (qm >= 0) hostPort = hostPort.substring(0, qm);
+                    int colon = hostPort.lastIndexOf(':');
+                    if (colon < 0) { skipped++; continue; }
+                    String host = hostPort.substring(0, colon);
+                    int port = Integer.parseInt(hostPort.substring(colon + 1).replaceAll("[^0-9]", ""));
+                    String name = frag.isEmpty() ? (host + ":" + port) : frag;
+                    try { name = java.net.URLDecoder.decode(name, "UTF-8"); } catch (Exception ignored) { }
+                    JSONObject o = new JSONObject();
+                    o.put("name", name);
+                    o.put("type", scheme.startsWith("socks") ? "socks" : scheme);
+                    o.put("server", host);
+                    o.put("port", port);
+                    if (scheme.equals("trojan")) o.put("password", cred);
+                    if (scheme.equals("vless")) o.put("uuid", cred);
+                    if (scheme.equals("http") || scheme.equals("https")) {
+                        o.put("username", cred);
+                        o.put("tls", scheme.equals("https"));
+                    }
+                    cand.put(o);
+                } catch (Exception e) {
+                    skipped++;
+                }
+            }
+            final int total = cand.length();
+            final int skipShow = skipped;
+            if (total == 0) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "未解析出可用节点(跳过 " + skipShow + " 条)", Toast.LENGTH_LONG).show());
+                return;
+            }
+            runOnUiThread(() -> Toast.makeText(this,
+                    "解析到 " + total + " 个节点, 正在测速…", Toast.LENGTH_SHORT).show());
+            runSpeedTest(cand, null, "拉取完成", okCount -> {
+                // 只把能连通的结果落盘
+                JSONArray good = new JSONArray();
+                for (int i = 0; i < total; i++) {
+                    String m = latencies.get(i);
+                    if (m != null && m.startsWith("G ")) {
+                        JSONObject o = cand.optJSONObject(i);
+                        if (o != null) good.put(o);
+                    }
+                }
+                if (good.length() == 0) {
+                    Toast.makeText(this, "拉取的节点无一连通, 未替换现有池",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    JSONObject pool = new JSONObject();
+                    pool.put("version", "fetched");
+                    pool.put("updated", new java.text.SimpleDateFormat("MM-dd HH:mm",
+                            java.util.Locale.US).format(new java.util.Date()));
+                    pool.put("note", "来自电脑版发布渠道 docs/nodes.txt, 经本机测速筛选");
+                    pool.put("nodes", good);
+                    java.io.FileWriter w = new java.io.FileWriter(
+                            new java.io.File(getFilesDir(), "nodes.json"));
+                    w.write(pool.toString());
+                    w.close();
+                    Toast.makeText(this, "已更新节点池: " + good.length() + "/" + total + " 个可用",
+                            Toast.LENGTH_LONG).show();
+                    recreate();
+                } catch (Exception e) {
+                    Toast.makeText(this, "写入失败: " + e.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "fetch-nodes").start();
+    }
+
+    private interface SpeedDone {
+        void onDone(int okCount);
+    }
+
+    /** 全池延迟探测(TCP 连接耗时): 结果写外部 latencies(卡片 chip 直接可见), 可选回调。 */
+    private void runSpeedTest(final JSONArray arr, final NodeAdapter ad,
+                              final String doneMsg, final SpeedDone cb) {
+        if (arr == null || arr.length() == 0) {
+            Toast.makeText(this, "节点池为空", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        latencies.clear();
+        final int n = Math.min(arr.length(), 96);
+        new Thread(() -> {
+            java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(n);
+            for (int i = 0; i < n; i++) {
+                final int idx = i;
+                new Thread(() -> {
+                    try {
+                        JSONObject o = arr.optJSONObject(idx);
+                        String host = o == null ? "" : o.optString("server");
+                        int port = o == null ? 443 : o.optInt("port", 443);
+                        long t0 = android.os.SystemClock.elapsedRealtime();
+                        boolean ok = false;
+                        try {
+                            java.net.Socket s = new java.net.Socket();
+                            s.connect(new java.net.InetSocketAddress(host, port), 3500);
+                            s.close();
+                            ok = true;
+                        } catch (Exception ignored) {
+                        }
+                        long ms = android.os.SystemClock.elapsedRealtime() - t0;
+                        latencies.put(idx, ok ? ("G " + ms + "ms") : "不可达");
+                    } catch (Exception e) {
+                        latencies.put(idx, "?");
+                    } finally {
+                        latch.countDown();
+                    }
+                }, "st-" + idx).start();
+            }
+            int okCount = 0;
+            try {
+                latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+            for (int i = 0; i < n; i++) {
+                String m = latencies.get(i);
+                if (m != null && m.startsWith("G ")) okCount++;
+            }
+            final int ok = okCount;
+            runOnUiThread(() -> {
+                if (ad != null) ad.notifyDataSetChanged();
+                if (nodeAdapter != null) nodeAdapter.notifyDataSetChanged();
+                if (doneMsg != null) {
+                    Toast.makeText(this, doneMsg + "（" + ok + "/" + n + " 可达）",
+                            Toast.LENGTH_SHORT).show();
+                }
+                if (cb != null) cb.onDone(ok);
+            });
+        }, "speed-all").start();
+    }
+
+    /** 主界面工具行「重新测速」: 对当前节点池跑一遍延迟, chip 立即刷新。 */
+    private void speedTestAll(NodeAdapter ad, String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        runSpeedTest(poolNodes, ad, "测速完成", null);
+    }
     private void onPickNode(int position) {
         onPickNodeAt(nodeAdapter.nodeIndexOf(position));
     }
