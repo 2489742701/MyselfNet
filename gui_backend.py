@@ -1700,12 +1700,8 @@ class Backend:
         # 先验旧: 现有节点做一次轻量存活扫描并按规则剔除连不上的 (用户拍板顺序:
         # 旧的先测干净, 再让抓取补充新节点), 详见 _preflight_old_nodes
         self._preflight_old_nodes()
-        fetched = ensure_fresh()
-        if fetched:
-            self._log("✓ 启动时已自动抓取最新节点")
-            self._emit("nodes")
-        # 用户口径 (性能): 「旧节点里能用的先留着, 先挂上让前台能上网;
-        # 拉新/全量测速在后台继续, 不阻塞连接」。——预检/拉新之后立即尝试挂载一次。
+        # 用户口径 (性能): 「能用的先挂着, 前台立刻可上网; 抓取/测速都在其后」。
+        # 所以挂载必须排在 ensure_fresh() 之前 —— 否则一抓几分钟, 这期间没网。
         try:
             import proxy_test as _pt
             if not core_running():
@@ -1717,8 +1713,6 @@ class Backend:
                         _best, _pid = _pt.resolve_start_route(_names)
                         _why = "旧节点中已有可用线路"
                     else:
-                        # 冷启动 (没有可用测速结果): 也先随便挂一个(优先上次用的线路),
-                        # 让前台立刻能上网; 全量测速在后台继续, 完成后自动换最优。
                         _st = load_state()
                         _prev = str(_st.get("route") or "")
                         _best = _prev if _prev in _names else _names[0]
@@ -1733,6 +1727,27 @@ class Backend:
                         self._log(f"✓ {_why}: {_best[:44]}")
         except Exception as e:
             self._log(f"(先行挂载跳过: {type(e).__name__}: {e})")
+        fetched = ensure_fresh()
+        if fetched:
+            self._log("✓ 启动时已自动抓取最新节点")
+            self._emit("nodes")
+        # 抓新完成后, 若已挂载但用的是「将就」的线路, 有新可用结果时再对齐一次(后台, 不阻塞)
+        try:
+            import proxy_test as _pt2
+            _live2 = [r for r in self._load_results() if r.get("ok")]
+            _proxies2 = load_proxies()
+            if _live2 and _proxies2 and core_running():
+                _names2 = [p["name"] for p in _proxies2]
+                _best2, _pid2 = _pt2.resolve_start_route(_names2)
+                if _best2 and _best2 != self.live_route:
+                    with CORE_LOCK:
+                        _ok2 = ensure_mounted_full(_proxies2, _best2, pend_id=_pid2,
+                                                    log_fn=self._log)
+                    if _ok2:
+                        self.live_route = _best2
+                        self._log(f"✓ 抓到新节点后对齐到更优线路: {_best2[:44]}")
+        except Exception:
+            pass
         has_nodes = any(r.get("ok") for r in self._load_results())
         if not has_nodes or self._results_stale():
             self._set_busy_label("自动测速中… (节点多时最长约15分钟)")
