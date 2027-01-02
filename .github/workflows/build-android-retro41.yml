@@ -217,7 +217,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/t2sout"
           SRCDIR="$GITHUB_WORKSPACE/badvpn" OUTDIR="$GITHUB_WORKSPACE/t2sout" \
             CC="$CC" CFLAGS="-O2 -fPIE -I$LI" \
-            LDFLAGS="-pie -L$EL $GITHUB_WORKSPACE/fd_recv.o $GITHUB_WORKSPACE/fd_send.o" \
+            LDFLAGS="-pie -L$EL $GITHUB_WORKSPACE/fd_recv.o $GITHUB_WORKSPACE/fd_send.o -llog" \
             ENDIAN=little KERNEL=2.6 \
             bash "$GITHUB_WORKSPACE/badvpn/compile-tun2socks.sh" \
             > "$GITHUB_WORKSPACE/t2s-build.log" 2>&1 || {
