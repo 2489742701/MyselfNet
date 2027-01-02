@@ -6,11 +6,9 @@
 <title>获取 · Windoworld 世界之窗</title>
 <link rel="icon" href="assets/favicon.ico">
 <style>
-  /* 奶油色主题: 与应用内咖啡豆风格同源 */
   :root {
-    --bg:#F3ECE4; --panel:#FFFBF7; --panel2:#F0E6DC;
+    --bg:#F3ECE4; --panel:#FFFBF7; --border:#E8DDD2;
     --fg:#4A3728; --muted:#8F7A68; --accent:#8B5E3C; --accent-hover:#734C2F;
-    --border:#E8DDD2;
   }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg);
@@ -27,20 +25,19 @@
   nav a { color:var(--muted); margin-left:20px; font-size:14px; }
   nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
   h1 { font-size:30px; margin:44px 0 8px; }
-  .sub { color:var(--muted); margin:0 0 24px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:24px;
-          box-shadow:0 2px 10px rgba(74,55,40,.05); }
-  .card h3 { margin:0 0 8px; font-size:18px; }
-  .card p { color:var(--muted); font-size:14px; margin:0 0 18px; }
-  .btn { display:inline-block; padding:12px 22px; border-radius:10px; font-weight:700; font-size:15px;
-         background:var(--accent); color:#FFFBF7; }
-  .btn:hover { text-decoration:none; filter:brightness(1.06); }
-  .meta { color:var(--muted); font-size:13px; margin:12px 0 0; }
-  ol { color:var(--muted); font-size:14px; padding-left:20px; }
-  ol b { color:var(--fg); }
+  .sub { color:var(--muted); margin:0 0 26px; }
+  .grids { display:flex; gap:16px; flex-wrap:wrap; }
+  .grid-btn { flex:1; min-width:260px; display:block; padding:22px 22px; border-radius:14px;
+              border:1px solid var(--border); background:var(--panel);
+              transition:all .18s ease; }
+  .grid-btn:hover { text-decoration:none; transform:translateY(-2px); border-color:var(--accent);
+                     box-shadow:0 6px 18px rgba(139,94,60,.14); }
+  .grid-btn .ico { font-size:26px; }
+  .grid-btn b { display:block; font-size:17px; color:var(--fg); margin-top:6px; }
+  .grid-btn small { display:block; color:var(--muted); font-size:13px; margin-top:3px; }
   .note { background:rgba(139,94,60,.08); border-left:3px solid var(--accent); padding:12px 16px;
-          border-radius:0 8px 8px 0; color:var(--fg); font-size:14px; margin:20px 0; }
-  footer { margin-top:48px; border-top:1px solid var(--border); padding:24px 0 40px; color:var(--muted); font-size:13px; }
+          border-radius:0 8px 8px 0; color:var(--fg); font-size:14px; margin:26px 0; }
+  footer { margin-top:44px; border-top:1px solid var(--border); padding:24px 0 40px; color:var(--muted); font-size:13px; }
 </style>
 </head>
 <body>
@@ -56,22 +53,20 @@
 
 <div class="wrap">
   <h1>获取</h1>
-  <p class="sub">一个下载通道：桌面端最新版，解压即用。</p>
+  <p class="sub">两个平台，各一个页面：最新版本 + 全部旧版本回看 + 每版更新说明。</p>
 
-  <div class="card">
-    <h3>🖥 Windoworld 世界之窗 · 桌面版 v1.5.0</h3>
-    <p>自带代理核心，解压后运行 <b>windoworld.exe</b> 即可：自动抓节点、自动测速选最优；
-       线路不可达自动换线；软件盒子平铺启动常用程序（走代理）；右上角 G 徽标显示 Google 可达性。</p>
-    <a class="btn" href="https://github.com/2489742701/MyselfNet/releases/download/v1.5.0/windoworld-v1.5.0-windows-x64.zip">下载 windoworld v1.5.0 (Windows x64)</a>
-    <p class="meta">版本 v1.5.0 · Windows x64 · 压缩包约 73 MB</p>
+  <div class="grids">
+    <a class="grid-btn" href="download-windows.html">
+      <span class="ico">🪟</span>
+      <b>Windows 版</b>
+      <small>windoworld.exe · 自带代理核心 · v1.5.0 起全版本</small>
+    </a>
+    <a class="grid-btn" href="download-android.html">
+      <span class="ico">📱</span>
+      <b>安卓版</b>
+      <small>app-release.apk · Android 4.1+ / x86 & armv7 · 官方签名</small>
+    </a>
   </div>
-
-  <h3 style="margin-top:28px">上手三步</h3>
-  <ol>
-    <li><b>解压运行</b> — 双击 windoworld.exe（无需安装）。</li>
-    <li><b>首次启动自动初始化</b> — 自动抓取公开节点并全量测速（约 3–15 分钟），之后每天自动更新。</li>
-    <li><b>点中间圆圈「开始加速」</b> — 从「📦 软件盒子」里启动浏览器/常用软件即走代理。</li>
-  </ol>
 
   <div class="note">
     所有节点均来自公开互联网分享，仅供学习测试与临时使用；免费节点不稳定且有隐私风险，重要流量请使用付费服务。

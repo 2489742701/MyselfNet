@@ -1,0 +1,471 @@
+{
+ "version": 1,
+ "source": "https://github.com/2489742701/MyselfNet/releases",
+ "note": "本文件由 tools/gen_versions.py 从 GitHub Releases 生成; 更新说明在脚本 NOTES 中维护。",
+ "windows": [
+  {
+   "tag": "v1.5.0",
+   "date": "2027-01-01",
+   "prerelease": false,
+   "name": "windoworld-v1.5.0-windows-x64.zip",
+   "size": 69.4,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.5.0/windoworld-v1.5.0-windows-x64.zip",
+   "notes": [
+    "正式版界面：加载中显示「正在获取 N%」（按钮/状态胶囊/网速行同步）",
+    "「手动选择」弹层化：搜索节点 + 卡片延迟显示 + 一键连接此节点",
+    "软件盒子区分「已代理 / 未代理」，Edge 等自行启动的程序不再被误标",
+    "拉新节点前先预检旧节点：连不上的按规则剔除，再补充新节点",
+    "延迟配色与线路条细化（绿/黄/红统一口径）"
+   ]
+  },
+  {
+   "tag": "v1.4.20",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.20-windows-x64.zip",
+   "size": 69.4,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.20/windoworld-v1.4.20-windows-x64.zip",
+   "notes": [
+    "布偶猫主题上线（奶油底 + 咖啡主色 + 猫咪 logo）"
+   ]
+  },
+  {
+   "tag": "v1.4.19",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.19-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.19/windoworld-v1.4.19-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.18",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.18-windows-x64.zip",
+   "size": 69.4,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.18/windoworld-v1.4.18-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.17",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.17-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.17/windoworld-v1.4.17-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.16",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.16-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.16/windoworld-v1.4.16-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.15",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.15-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.15/windoworld-v1.4.15-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.14",
+   "date": "2026-12-31",
+   "prerelease": false,
+   "name": "windoworld-v1.4.14-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.14/windoworld-v1.4.14-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.13",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.13-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.13/windoworld-v1.4.13-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.12",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.12-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.12/windoworld-v1.4.12-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.11",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.11-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.11/windoworld-v1.4.11-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.10",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.10-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.10/windoworld-v1.4.10-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.9",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.9-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.9/windoworld-v1.4.9-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.8",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.8-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.8/windoworld-v1.4.8-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.7",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.7-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.7/windoworld-v1.4.7-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.6",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.5-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.6/windoworld-v1.4.5-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.5",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.5-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.5/windoworld-v1.4.5-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.4",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.2-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.4/windoworld-v1.4.2-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.3",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.2-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.3/windoworld-v1.4.2-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.2-rc1",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.2-windows-x64.zip",
+   "size": 96.8,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.2-rc1/windoworld-v1.4.2-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.2",
+   "date": "2026-12-30",
+   "prerelease": false,
+   "name": "windoworld-v1.4.2-windows-x64.zip",
+   "size": 69.3,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.2/windoworld-v1.4.2-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  },
+  {
+   "tag": "v1.4.1-beta",
+   "date": "2026-12-29",
+   "prerelease": true,
+   "name": "windoworld-v1.4.1-beta-windows-x64.zip",
+   "size": 87.5,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/v1.4.1-beta/windoworld-v1.4.1-beta-windows-x64.zip",
+   "notes": [
+    "例行迭代：节点抓取/测速稳定性与细节优化"
+   ]
+  }
+ ],
+ "android": [
+  {
+   "tag": "retro41-58",
+   "date": "2027-01-02",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 32.0,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-58/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-57",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 32.0,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-57/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-56",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.2,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-56/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-55",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.2,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-55/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-54",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-54/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-53",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-53/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-52",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-52/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-51",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-51/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-50",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-50/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-49",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-release.apk",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-49/app-release.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-48",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-48/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-47",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-47/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-46",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-46/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-45",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-45/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-44",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-44/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-43",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-43/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-42",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-42/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-41",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-41/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-40",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-40/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-39",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-39/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-38",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-38/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "retro41-37",
+   "date": "2027-01-01",
+   "prerelease": true,
+   "name": "app-debug.apk",
+   "size": 32.9,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/retro41-37/app-debug.apk",
+   "notes": []
+  },
+  {
+   "tag": "android-legacy-6",
+   "date": "2026-12-31",
+   "prerelease": true,
+   "name": "android-386",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/android-legacy-6/android-386",
+   "notes": []
+  },
+  {
+   "tag": "android-legacy-5",
+   "date": "2026-12-31",
+   "prerelease": true,
+   "name": "android-386",
+   "size": 31.1,
+   "url": "https://github.com/2489742701/MyselfNet/releases/download/android-legacy-5/android-386",
+   "notes": []
+  }
+ ]
+}

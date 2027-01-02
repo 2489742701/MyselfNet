@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows 版下载 · 世界之窗</title>
+<link rel="icon" href="assets/favicon.ico">
+<style>
+  :root {
+    --bg:#F3ECE4; --panel:#FFFBF7; --border:#E8DDD2;
+    --fg:#4A3728; --muted:#8F7A68; --accent:#8B5E3C; --accent-hover:#734C2F;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font-family:-apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif; line-height:1.7; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:860px; margin:0 auto; padding:0 20px; }
+  header { border-bottom:1px solid var(--border); background:rgba(255,251,247,.92);
+           position:sticky; top:0; backdrop-filter:blur(8px); z-index:10; }
+  header .wrap { display:flex; align-items:center; justify-content:space-between; height:64px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; letter-spacing:.3px; }
+  .brand img { width:34px; height:34px; border-radius:9px; }
+  .brand span { color:var(--accent); }
+  nav a { color:var(--muted); margin-left:16px; font-size:14px; }
+  nav a.active, nav a:hover { color:var(--fg); text-decoration:none; }
+  h1 { font-size:28px; margin:40px 0 6px; }
+  .sub { color:var(--muted); margin:0 0 18px; }
+  .grids { display:flex; gap:12px; margin-bottom:22px; }
+  .grid-btn { flex:1; display:block; padding:14px 16px; border-radius:12px; border:1px solid var(--border);
+              background:var(--panel); font-weight:700; color:var(--fg); font-size:15px; text-align:left; }
+  .grid-btn:hover { text-decoration:none; border-color:var(--accent); }
+  .grid-btn.on { background:var(--accent); color:#FFFBF7; border-color:var(--accent); }
+  .grid-btn small { display:block; font-weight:400; color:var(--muted); font-size:12.5px; margin-top:2px; }
+  .grid-btn.on small { color:#F3ECE4; }
+  .rel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:14px;
+         box-shadow:0 2px 8px rgba(74,55,40,.04); }
+  .rel.latest { border-color:var(--accent); box-shadow:0 4px 14px rgba(139,94,60,.14); }
+  .rel h3 { margin:0 0 2px; font-size:17px; }
+  .rel .tag { color:var(--muted); font-size:13px; margin-right:8px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:20px; vertical-align:2px; }
+  .b-new { background:#5B8C5A; color:#fff; }
+  .b-pre { background:#EADFD2; color:#7a6753; }
+  .notes { color:var(--muted); font-size:14px; margin:10px 0 14px; padding-left:18px; }
+  .notes li { margin:3px 0; }
+  .btn { display:inline-block; padding:10px 18px; border-radius:10px; font-weight:700; font-size:14px;
+         background:var(--accent); color:#FFFBF7; }
+  .btn:hover { text-decoration:none; filter:brightness(1.06); }
+  footer { margin-top:40px; border-top:1px solid var(--border); padding:22px 0 40px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand"><img src="assets/mascot.png" alt="Windoworld 吉祥物">Windoworld<span>世界之窗</span></div>
+    <nav>
+      <a href="index.html">介绍</a>
+      <a href="download.html">获取</a>
+      <a href="download-windows.html" class="active">Windows 版</a>
+      <a href="download-android.html">安卓版</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+  <h1>Windows 版</h1>
+  <p class="sub">桌面客户端 windoworld.exe（自带代理核心，解压即用）。每次发版自动进目录，旧版本全部保留可回看。</p>
+
+  <div class="grids">
+    <a class="grid-btn on" href="download-windows.html">🪟 Windows 版<small>当前页 · windoworld-v*.zip</small></a>
+    <a class="grid-btn" href="download-android.html">📱 安卓版<small>Android 4.1+ app-release.apk</small></a>
+  </div>
+
+  <div id="list">加载中…</div>
+
+  <footer>
+    <div class="wrap">
+      世界之窗 · 布偶猫小半点守护的免费节点代理管家 ｜
+      数据来自 GitHub Releases（由 tools/gen_versions.py 生成目录）
+    </div>
+  </footer>
+</div>
+
+<script>
+fetch('versions.json').then(r => r.json()).then(d => {
+  const list = d.windows || [];
+  document.getElementById('list').innerHTML = list.map((x, i) => `
+    <div class="rel ${i === 0 ? 'latest' : ''}">
+      <h3>${x.tag}
+        ${i === 0 ? '<span class="badge b-new">最新</span>' : ''}
+        ${x.prerelease ? '<span class="badge b-pre">预发布</span>' : ''}
+      </h3>
+      <div class="tag">${x.date || ''} · ${x.name || ''} · ${x.size || ''} MB</div>
+      ${(x.notes && x.notes.length) ? `<ul class="notes">${x.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+      <a class="btn" href="${x.url}">下载 ${x.name || x.tag}</a>
+    </div>`).join('');
+}).catch(e => {
+  document.getElementById('list').innerText = '版本列表加载失败: ' + e;
+});
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+</script>
+</body>
+</html>
